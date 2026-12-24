@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use crate::money::{format_decimal, money, parse_value, times, vat, vat_within};
 use crate::state::{Books, books, debtor_name, group_of, makes_items, year_of};
 use crate::{
-    ACCOUNT, DEBTOR, ENTRY, ENTRY_LINE, Host, INVOICE, ISSUER, LINE, TAX_ACCOUNT, dates, day, end_of,
-    error, find, first_end, hook_only, int, local, module_room, needs, next_number, not_allowed,
-    part, text,
+    ACCOUNT, DEBTOR, ENTRY, ENTRY_LINE, Host, INVOICE, ISSUER, LINE, TAX_ACCOUNT, dates, day,
+    end_of, error, find, first_end, hook_only, int, local, module_room, needs, next_number,
+    not_allowed, part, text,
 };
 
 /// One line of a journal entry to be booked.
@@ -87,24 +87,30 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
     let mut groups: BTreeMap<(String, i128, bool), Vec<(String, i128)>> = BTreeMap::new();
     for (pos, l, account) in lines {
         let number = |k: &str| {
-            parse_value(l.get(k).unwrap_or(&Value::Null)).map_err(|_| bad_line(*pos, &format!("no valid {k}")))
+            parse_value(l.get(k).unwrap_or(&Value::Null))
+                .map_err(|_| bad_line(*pos, &format!("no valid {k}")))
         };
         let amount = times(number("quantity")?, number("unitPrice")?)
             .ok_or_else(|| bad_line(*pos, "the amount is too large"))?;
         if !kinds.contains_key(account) {
             let view = host.get(account)?;
-            let a = part(&view, ACCOUNT).ok_or_else(|| bad_line(*pos, "the account cannot be read"))?;
+            let a =
+                part(&view, ACCOUNT).ok_or_else(|| bad_line(*pos, "the account cannot be read"))?;
             if text(a, "kind") != Some("revenue") {
                 return Err(bad_line(*pos, "the account is no revenue account"));
             }
             let category = text(a, "vatCategory")
                 .ok_or_else(|| bad_line(*pos, "the account has no VAT category"))?;
             let rate = match a.get("vatRate").filter(|v| !v.is_null()) {
-                Some(v) => parse_value(v).map_err(|_| bad_line(*pos, "the account has no valid VAT rate"))?,
+                Some(v) => parse_value(v)
+                    .map_err(|_| bad_line(*pos, "the account has no valid VAT rate"))?,
                 None => 0,
             };
             if (category == "S") != (rate > 0) {
-                return Err(bad_line(*pos, "the VAT rate of the account does not fit its category"));
+                return Err(bad_line(
+                    *pos,
+                    "the VAT rate of the account does not fit its category",
+                ));
             }
             kinds.insert(account.clone(), (category.to_string(), rate));
         }
@@ -117,10 +123,16 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
         }
     }
     if groups.keys().any(|(c, _, _)| c == "O") && groups.keys().any(|(c, _, _)| c != "O") {
-        return Err(bad_line(0, "revenue not subject to VAT needs an invoice of its own"));
+        return Err(bad_line(
+            0,
+            "revenue not subject to VAT needs an invoice of its own",
+        ));
     }
     let mut out = Sums::default();
-    let add = |list: &mut Vec<(String, i128)>, account: String, v: i128| match list.iter_mut().find(|(a, _)| *a == account) {
+    let add = |list: &mut Vec<(String, i128)>, account: String, v: i128| match list
+        .iter_mut()
+        .find(|(a, _)| *a == account)
+    {
         Some((_, sum)) => *sum += v,
         None => list.push((account, v)),
     };
@@ -129,7 +141,12 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
         for (_, v) in &accounts {
             sum = sum.checked_add(*v).ok_or_else(large)?;
         }
-        let tax = if gross { vat_within(sum, rate) } else { vat(sum, rate) }.ok_or_else(large)?;
+        let tax = if gross {
+            vat_within(sum, rate)
+        } else {
+            vat(sum, rate)
+        }
+        .ok_or_else(large)?;
         let net = if gross { sum - tax } else { sum };
         // several accounts share the net of end prices; cents left over go to the largest one
         let mut shares = accounts;
@@ -155,10 +172,16 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
         out.tax += tax;
     }
     if out.accounts.iter().any(|(_, v)| *v <= 0) {
-        return Err(bad_line(0, "the positions of an account do not add up to a positive amount"));
+        return Err(bad_line(
+            0,
+            "the positions of an account do not add up to a positive amount",
+        ));
     }
     if out.taxes.iter().any(|(_, v)| *v <= 0) {
-        return Err(bad_line(0, "the VAT of a rate does not add up to a positive amount"));
+        return Err(bad_line(
+            0,
+            "the VAT of a rate does not add up to a positive amount",
+        ));
     }
     Ok(out)
 }
@@ -184,10 +207,22 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = needs(params, "id")?;
     let view = host.get(id)?;
     let inv = part(&view, INVOICE).ok_or_else(|| {
-        error("invoicing.not_an_invoice", 404, "the object is not an invoice", "Pass the ID of an invoicing:Invoice.", json!({ "id": id }))
+        error(
+            "invoicing.not_an_invoice",
+            404,
+            "the object is not an invoice",
+            "Pass the ID of an invoicing:Invoice.",
+            json!({ "id": id }),
+        )
     })?;
     if text(inv, "status") != Some("draft") {
-        return Err(error("invoicing.already_issued", 409, "the invoice is already issued", "Nothing to do.", json!({ "id": id })));
+        return Err(error(
+            "invoicing.already_issued",
+            409,
+            "the invoice is already issued",
+            "Nothing to do.",
+            json!({ "id": id }),
+        ));
     }
     if !host.may(id, "freeze")? {
         return Err(not_allowed("issue invoices"));
@@ -204,7 +239,12 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     };
     let empty = Map::new();
     let iss = part(&issuer, ISSUER).unwrap_or(&empty);
-    for (k, what) in [("name", "issuer.name"), ("street", "issuer.street"), ("postcode", "issuer.postcode"), ("city", "issuer.city")] {
+    for (k, what) in [
+        ("name", "issuer.name"),
+        ("street", "issuer.street"),
+        ("postcode", "issuer.postcode"),
+        ("city", "issuer.city"),
+    ] {
         if text(iss, k).is_none() {
             missing.push(what);
         }
@@ -222,7 +262,11 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if buyer_name.is_none() {
         missing.push("customer.name");
     }
-    for (k, what) in [("street", "customer.street"), ("postcode", "customer.postcode"), ("city", "customer.city")] {
+    for (k, what) in [
+        ("street", "customer.street"),
+        ("postcode", "customer.postcode"),
+        ("city", "customer.city"),
+    ] {
         if text(deb, k).is_none() {
             missing.push(what);
         }
@@ -262,7 +306,11 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Some(r) if makes_items(sys, r)? => {}
         _ => missing.push("settings.receivables"),
     }
-    let sums = if missing.is_empty() { sums(sys, &lines)? } else { Sums::default() };
+    let sums = if missing.is_empty() {
+        sums(sys, &lines)?
+    } else {
+        Sums::default()
+    };
     let mut taxes = vec![];
     for (rate, tax) in &sums.taxes {
         match tax_account(sys, *rate)? {
@@ -276,12 +324,17 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if year.is_none() {
         missing.push("fiscalYear");
     }
-    let due = text(inv, "dueDate").map_or_else(|| dates::add(&date, group.payment_days), String::from);
+    let due =
+        text(inv, "dueDate").map_or_else(|| dates::add(&date, group.payment_days), String::from);
     missing.sort_unstable();
     missing.dedup();
-    let (Some(year), Some(receivables), Some(customer), Some(buyer_name), true) =
-        (year, set.receivables, customer, buyer_name, missing.is_empty())
-    else {
+    let (Some(year), Some(receivables), Some(customer), Some(buyer_name), true) = (
+        year,
+        set.receivables,
+        customer,
+        buyer_name,
+        missing.is_empty(),
+    ) else {
         return Err(error(
             "invoicing.incomplete",
             422,
@@ -291,17 +344,33 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
         ));
     };
     if due < date || service.is_some_and(|(s, e)| e < s) {
-        return Err(error("invoicing.bad_date", 422, "the dates of the invoice are in the wrong order",
+        return Err(error(
+            "invoicing.bad_date",
+            422,
+            "the dates of the invoice are in the wrong order",
             "The due date is not before the invoice date, and the service does not end before it starts.",
-            json!({ "date": date, "dueDate": due })));
+            json!({ "date": date, "dueDate": due }),
+        ));
     }
 
     let currency = text(inv, "currency").unwrap_or("EUR").to_string();
     let total = sums.net + sums.tax;
     let number = next_number(sys, &module_room(sys)?, &set.invoice_prefix, &date)?;
-    let mut bookings = vec![Booking { account: &receivables, debit: true, amount: total }];
-    bookings.extend(sums.accounts.iter().map(|(a, v)| Booking { account: a, debit: false, amount: *v }));
-    bookings.extend(taxes.iter().map(|(a, v)| Booking { account: a, debit: false, amount: *v }));
+    let mut bookings = vec![Booking {
+        account: &receivables,
+        debit: true,
+        amount: total,
+    }];
+    bookings.extend(sums.accounts.iter().map(|(a, v)| Booking {
+        account: a,
+        debit: false,
+        amount: *v,
+    }));
+    bookings.extend(taxes.iter().map(|(a, v)| Booking {
+        account: a,
+        debit: false,
+        amount: *v,
+    }));
     let entry = EntryData {
         number: &number,
         text: text(inv, "subject").unwrap_or(&buyer_name),
@@ -316,7 +385,11 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let address: Vec<String> = [
         Some(buyer_name.clone()),
         text(deb, "street").map(String::from),
-        Some(format!("{} {}", text(deb, "postcode").unwrap_or(""), text(deb, "city").unwrap_or(""))),
+        Some(format!(
+            "{} {}",
+            text(deb, "postcode").unwrap_or(""),
+            text(deb, "city").unwrap_or("")
+        )),
         text(deb, "country").map(String::from),
     ]
     .into_iter()
@@ -326,12 +399,16 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
         "status": "issued", "number": number, "date": date, "dueDate": due, "currency": currency,
         "buyerText": address.join("\n"), "net": money(sums.net, &currency), "tax": money(sums.tax, &currency),
         "total": money(total, &currency) } } }));
-    ops.push(json!({ "op": "link", "reference": "invoicing:Invoice.entry", "from": id, "to": name }));
+    ops.push(
+        json!({ "op": "link", "reference": "invoicing:Invoice.entry", "from": id, "to": name }),
+    );
     ops.push(json!({ "op": "link", "reference": "invoicing:Invoice.issuedBy", "from": id, "to": host.me() }));
     ops.push(json!({ "op": "freeze", "id": id }));
     let done = sys.order(&json!({ "ops": ops, "expectVersions": { id: view["_version"] } }))?;
-    Ok(json!({ "id": id, "number": number, "date": date, "dueDate": due, "total": format_decimal(total),
-        "currency": currency, "entry": done[&name] }))
+    Ok(
+        json!({ "id": id, "number": number, "date": date, "dueDate": due, "total": format_decimal(total),
+        "currency": currency, "entry": done[&name] }),
+    )
 }
 
 /// Operation `copyAsDraft` (`{id}`): a new draft with the same customer, texts and positions.
@@ -339,17 +416,37 @@ pub fn copy_as_draft(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = needs(params, "id")?;
     let view = host.get(id)?;
     let inv = part(&view, INVOICE).ok_or_else(|| {
-        error("invoicing.not_an_invoice", 404, "the object is not an invoice", "Pass the ID of an invoicing:Invoice.", json!({ "id": id }))
+        error(
+            "invoicing.not_an_invoice",
+            404,
+            "the object is not an invoice",
+            "Pass the ID of an invoicing:Invoice.",
+            json!({ "id": id }),
+        )
     })?;
     let room = module_room(host)?;
     let pick = |p: &Map<String, Value>, keys: &[&str]| -> Map<String, Value> {
-        keys.iter().filter_map(|k| Some((k.to_string(), p.get(*k).filter(|v| !v.is_null())?.clone()))).collect()
+        keys.iter()
+            .filter_map(|k| Some((k.to_string(), p.get(*k).filter(|v| !v.is_null())?.clone())))
+            .collect()
     };
-    let mut values = pick(inv, &["serviceStart", "serviceEnd", "orderReference", "subject", "intro", "closing", "currency"]);
+    let mut values = pick(
+        inv,
+        &[
+            "serviceStart",
+            "serviceEnd",
+            "orderReference",
+            "subject",
+            "intro",
+            "closing",
+            "currency",
+        ],
+    );
     values.insert("kind".into(), json!("invoice"));
     values.insert("status".into(), json!("draft"));
     let copy = local("copy", id);
-    let mut ops = vec![json!({ "op": "create", "ref": copy, "room": room, "types": { INVOICE: values } })];
+    let mut ops =
+        vec![json!({ "op": "create", "ref": copy, "room": room, "types": { INVOICE: values } })];
     if let Some(c) = first_end(&view, "customer") {
         ops.push(json!({ "op": "link", "reference": "invoicing:Invoice.customer", "from": copy, "to": c }));
     }
@@ -388,11 +485,19 @@ pub fn guard_invoice(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Some("freeze") => refuse("the frozen state of an invoice"),
         Some("link") => refuse("the booking or cancellation of an invoice"),
         Some("delete") => {
-            let Some(id) = params["id"].as_str() else { return Ok(json!({})) };
+            let Some(id) = params["id"].as_str() else {
+                return Ok(json!({}));
+            };
             match host.get(id)? {
-                v if part(&v, INVOICE).is_some_and(|i| text(i, "status") == Some("issued")) => Err(error(
-                    "invoicing.not_deletable", 409, "an issued invoice cannot be deleted",
-                    "Issued invoices are kept.", json!({ "id": id }))),
+                v if part(&v, INVOICE).is_some_and(|i| text(i, "status") == Some("issued")) => {
+                    Err(error(
+                        "invoicing.not_deletable",
+                        409,
+                        "an issued invoice cannot be deleted",
+                        "Issued invoices are kept.",
+                        json!({ "id": id }),
+                    ))
+                }
                 _ => Ok(json!({})),
             }
         }

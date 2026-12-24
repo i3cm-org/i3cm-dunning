@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::state::{State, write};
 use crate::{
-    BILLING, BLOCK, DISPATCHING, ENTRY_LINE, Host, INVOICE, OPEN_ITEM, OUTSIDE, REMINDER, SETTLE, clerk_only, dates, day,
-    error, first_end, has, hook_only, needs, param, part, text,
+    BILLING, BLOCK, DISPATCHING, ENTRY_LINE, Host, INVOICE, OPEN_ITEM, OUTSIDE, REMINDER, SETTLE,
+    clerk_only, dates, day, error, first_end, has, hook_only, needs, param, part, text,
 };
 
 /// The invoice an open item comes from, over its line and entry. `None` for any other item, also
@@ -16,24 +16,41 @@ fn invoice_of(sys: &dyn Host, view: &Value) -> Option<String> {
     first_end(&sys.get(&first_end(&line, "entry")?).ok()?, "invoice")
 }
 
+/// Hand the item to the schedule `settle`, also when it could not be read earlier today.
+fn settle_mark(view: &Value, item: &str, today: &str) -> Option<Value> {
+    match part(view, SETTLE) {
+        None => Some(
+            json!({ "op": "attach", "id": item, "type": SETTLE, "values": { "settledOn": today } }),
+        ),
+        Some(s) if text(s, "checkedOn").is_some() => {
+            Some(json!({ "op": "update", "id": item, "types": { SETTLE: { "checkedOn": null } } }))
+        }
+        Some(_) => None,
+    }
+}
+
 /// Hook when an open item enters `@accounting:unpaid`: it was made, or a payment was taken back.
 /// Runs in the order that books, so it only sets marks; the schedule `settle` works out what
 /// follows for an item that is open again.
 pub fn item_opened(host: &dyn Host, params: &Value) -> Result<Value, String> {
     hook_only(params)?;
-    let Some(item) = param(params, "id") else { return Ok(json!({})) };
+    let Some(item) = param(params, "id") else {
+        return Ok(json!({}));
+    };
     let sys = host.system()?;
     let sys = sys.as_ref();
     let view = sys.get(item)?;
     let today = sys.today()?;
     let mut ops = vec![];
     if !has(&view, BILLING) {
-        let Some(invoice) = invoice_of(sys, &view) else { return Ok(json!({})) };
+        let Some(invoice) = invoice_of(sys, &view) else {
+            return Ok(json!({}));
+        };
         ops.push(json!({ "op": "attach", "id": item, "type": BILLING, "values": {} }));
         ops.push(json!({ "op": "link", "reference": "invoicing:Billing.billedInvoice", "from": item, "to": invoice }));
         ops.push(json!({ "op": "attach", "id": item, "type": DISPATCHING, "values": { "dispatchingSince": today } }));
-    } else if !has(&view, SETTLE) {
-        ops.push(json!({ "op": "attach", "id": item, "type": SETTLE, "values": { "settledOn": today } }));
+    } else {
+        ops.extend(settle_mark(&view, item, &today));
     }
     write(sys, ops)?;
     Ok(json!({}))
@@ -56,9 +73,7 @@ pub fn item_settled(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if has(&view, crate::NEXT) {
         ops.push(json!({ "op": "detach", "id": item, "type": crate::NEXT }));
     }
-    if !has(&view, SETTLE) {
-        ops.push(json!({ "op": "attach", "id": item, "type": SETTLE, "values": { "settledOn": sys.today()? } }));
-    }
+    ops.extend(settle_mark(&view, item, &sys.today()?));
     write(sys, ops)?;
     Ok(json!({}))
 }
@@ -74,7 +89,13 @@ fn letter(sys: &dyn Host, id: &str) -> Result<(State, Option<String>), String> {
 }
 
 fn wrong_state(id: &str, why: &str) -> String {
-    error("invoicing.wrong_state", 409, why, "Look at the state of the letter first (operation dunningState).", json!({ "id": id }))
+    error(
+        "invoicing.wrong_state",
+        409,
+        why,
+        "Look at the state of the letter first (operation dunningState).",
+        json!({ "id": id }),
+    )
 }
 
 /// Operation `markSent` (`{id, date?}`; an open item for its invoice, or a reminder): the letter
@@ -89,13 +110,22 @@ pub fn mark_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let date = day(params, "date", &today)?;
     let (mut state, reminder) = letter(sys, id)?;
     let written = match (&reminder, &state.invoice) {
-        (Some(r), _) => part(&sys.get(r)?, REMINDER).and_then(|p| text(p, "createdOn")).map(String::from),
-        (None, Some(i)) => part(&sys.get(i)?, INVOICE).and_then(|p| text(p, "date")).map(String::from),
+        (Some(r), _) => part(&sys.get(r)?, REMINDER)
+            .and_then(|p| text(p, "createdOn"))
+            .map(String::from),
+        (None, Some(i)) => part(&sys.get(i)?, INVOICE)
+            .and_then(|p| text(p, "date"))
+            .map(String::from),
         _ => None,
     };
     if written.is_some_and(|w| date < w) {
-        return Err(error("invoicing.bad_date", 422, "the letter cannot go out before it was written",
-            "Give a day from the date of the letter on.", json!({ "parameter": "date", "value": date })));
+        return Err(error(
+            "invoicing.bad_date",
+            422,
+            "the letter cannot go out before it was written",
+            "Give a day from the date of the letter on.",
+            json!({ "parameter": "date", "value": date }),
+        ));
     }
     let mut ops = vec![];
     match reminder {
@@ -111,7 +141,10 @@ pub fn mark_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
                 return Err(wrong_state(id, "the reminder cannot be read"));
             };
             if l.sent.is_some() || l.withdrawn {
-                return Err(wrong_state(id, "the reminder went out already or was taken back"));
+                return Err(wrong_state(
+                    id,
+                    "the reminder went out already or was taken back",
+                ));
             }
             l.sent = Some(date.clone());
             ops.push(json!({ "op": "update", "id": r, "types": { REMINDER: { "sentOn": date, "returnedOn": null } } }));
@@ -147,7 +180,11 @@ pub fn mark_returned(host: &dyn Host, params: &Value) -> Result<Value, String> {
             ops.extend(state.withdraw_pending("invoiceReturned"));
         }
         Some(r) => {
-            let Some(l) = state.reminders.iter_mut().find(|l| l.id == r && l.sent.is_some() && !l.withdrawn) else {
+            let Some(l) = state
+                .reminders
+                .iter_mut()
+                .find(|l| l.id == r && l.sent.is_some() && !l.withdrawn)
+            else {
                 return Err(wrong_state(id, "the reminder has not gone out"));
             };
             l.sent = None;
@@ -170,12 +207,20 @@ pub fn withdraw_reminder(host: &dyn Host, params: &Value) -> Result<Value, Strin
     let today = sys.today()?;
     let until = needs(params, "until")?;
     if dates::parse(until).is_none() || until < today.as_str() {
-        return Err(error("invoicing.bad_date", 422, "the last day of the block is no day from today on",
-            "Give a day as YYYY-MM-DD, today or later.", json!({ "parameter": "until", "value": until })));
+        return Err(error(
+            "invoicing.bad_date",
+            422,
+            "the last day of the block is no day from today on",
+            "Give a day as YYYY-MM-DD, today or later.",
+            json!({ "parameter": "until", "value": until }),
+        ));
     }
     let (mut state, reminder) = letter(sys, id)?;
     if reminder.is_none() || !state.pending().any(|l| l.id == id) {
-        return Err(wrong_state(id, "there is no reminder here that has not gone out"));
+        return Err(wrong_state(
+            id,
+            "there is no reminder here that has not gone out",
+        ));
     }
     let mut ops = state.withdraw_pending("byHand");
     // a longer block stays
@@ -212,19 +257,35 @@ pub fn take_over(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     let (number, invoice) = (param(params, "number"), param(params, "invoice"));
     if number.is_some() == invoice.is_some() {
-        return Err(error("invoicing.missing_parameter", 400, "the operation needs either `number` or `invoice`",
-            "Give the number of the old invoice, or the ID of an invoice of this module.", json!({ "parameter": "number" })));
+        return Err(error(
+            "invoicing.missing_parameter",
+            400,
+            "the operation needs either `number` or `invoice`",
+            "Give the number of the old invoice, or the ID of an invoice of this module.",
+            json!({ "parameter": "number" }),
+        ));
     }
     if let Some(i) = invoice {
         let v = host.get(i)?;
         if !part(&v, INVOICE).is_some_and(|p| text(p, "status") == Some("issued")) {
-            return Err(error("invoicing.not_an_invoice", 422, "the object is not an issued invoice",
-                "Pass the ID of an issued invoicing:Invoice.", json!({ "id": i })));
+            return Err(error(
+                "invoicing.not_an_invoice",
+                422,
+                "the object is not an issued invoice",
+                "Pass the ID of an issued invoicing:Invoice.",
+                json!({ "id": i }),
+            ));
         }
     }
     let stage = params["stage"].as_i64().unwrap_or(0);
     if !(0..=99).contains(&stage) {
-        return Err(error("invoicing.bad_stage", 422, "the reminder stage is not valid", "Give the stage already reached, 0 for none.", json!({ "stage": stage })));
+        return Err(error(
+            "invoicing.bad_stage",
+            422,
+            "the reminder stage is not valid",
+            "Give the stage already reached, 0 for none.",
+            json!({ "stage": stage }),
+        ));
     }
     let mut values = json!({ "sentOn": sent, "startStage": stage });
     if let Some(n) = number {

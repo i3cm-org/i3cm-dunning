@@ -31,8 +31,19 @@ pub struct Group {
 impl Default for Group {
     /// What the module sets up on activation, also when no group is chosen.
     fn default() -> Group {
-        let stage = |level| Stage { level, after: 14, fee: 0, currency: "EUR".into() };
-        Group { payment_days: 14, decide_after: 14, grace: 3, way: "mail".into(), stages: vec![stage(1), stage(2)] }
+        let stage = |level| Stage {
+            level,
+            after: 14,
+            fee: 0,
+            currency: "EUR".into(),
+        };
+        Group {
+            payment_days: 14,
+            decide_after: 14,
+            grace: 3,
+            way: "mail".into(),
+            stages: vec![stage(1), stage(2)],
+        }
     }
 }
 
@@ -65,7 +76,12 @@ pub fn group_of(sys: &dyn Host, debtor: Option<&Value>) -> Result<Group, String>
             let (fee, currency) = parse_money(&p["fee"]).unwrap_or((0, "EUR".into()));
             let level = int(p, "level").unwrap_or(0);
             let after = int(p, "afterDays").unwrap_or(14).max(0);
-            group.stages.push(Stage { level, after, fee: fee.max(0), currency });
+            group.stages.push(Stage {
+                level,
+                after,
+                fee: fee.max(0),
+                currency,
+            });
         }
         // the order of the levels counts, not their numbers: 1, 2, 3 without gaps
         group.stages.sort_by_key(|s| s.level);
@@ -154,8 +170,7 @@ impl State {
     pub fn load(sys: &dyn Host, item: &str) -> Result<State, String> {
         let view = sys.get(item)?;
         let it = part(&view, OPEN_ITEM).ok_or_else(|| not_an_item(item))?;
-        let (open, currency) =
-            parse_money(&it["openAmount"]).map_err(|e| bad_amount(item, e))?;
+        let (open, currency) = parse_money(&it["openAmount"]).map_err(|e| bad_amount(item, e))?;
         let day = |t: &str, k: &str| part(&view, t).and_then(|p| text(p, k)).map(String::from);
         let debtor = first_end(&view, "debtor");
         let dview = match &debtor {
@@ -164,17 +179,23 @@ impl State {
         };
         let invoice = first_end(&view, "billedInvoice");
         let billing = part(&view, BILLING);
-        let mut number = billing.and_then(|b| text(b, "externalNumber")).map(String::from);
+        let mut number = billing
+            .and_then(|b| text(b, "externalNumber"))
+            .map(String::from);
         if number.is_none()
             && let Some(i) = &invoice
         {
             let iv = sys.get(i)?;
-            number = part(&iv, crate::INVOICE).and_then(|p| text(p, "number")).map(String::from);
+            number = part(&iv, crate::INVOICE)
+                .and_then(|p| text(p, "number"))
+                .map(String::from);
         }
         let mut reminders = vec![];
         for id in end_of(sys, &view, item, "reminders")? {
             let v = sys.get(&id)?;
-            let Some(r) = part(&v, REMINDER) else { continue };
+            let Some(r) = part(&v, REMINDER) else {
+                continue;
+            };
             reminders.push(Letter {
                 number: text(r, "number").unwrap_or_default().to_string(),
                 stage: int(r, "stage").unwrap_or(0),
@@ -197,13 +218,19 @@ impl State {
             let mut instalments = vec![];
             for i in end_of(sys, &v, &id, "instalments")? {
                 let iv = sys.get(&i)?;
-                let Some(ip) = part(&iv, INSTALMENT) else { continue };
+                let Some(ip) = part(&iv, INSTALMENT) else {
+                    continue;
+                };
                 let (a, _) = parse_money(&ip["amount"]).map_err(|e| bad_amount(&i, e))?;
                 instalments.push((text(ip, "due").unwrap_or_default().to_string(), a));
             }
             instalments.sort();
             let (agreed, _) = parse_money(&p["agreedAmount"]).map_err(|e| bad_amount(&id, e))?;
-            plan = Some(Plan { id, agreed, instalments });
+            plan = Some(Plan {
+                id,
+                agreed,
+                instalments,
+            });
         }
         Ok(State {
             item: item.to_string(),
@@ -217,8 +244,12 @@ impl State {
             invoice,
             number,
             reminders,
-            next: part(&view, NEXT)
-                .map(|n| (text(n, "remindOn").unwrap_or_default().to_string(), int(n, "nextStage").unwrap_or(1))),
+            next: part(&view, NEXT).map(|n| {
+                (
+                    text(n, "remindOn").unwrap_or_default().to_string(),
+                    int(n, "nextStage").unwrap_or(1),
+                )
+            }),
             checked: day(NEXT, "checkedOn"),
             held: day(NEXT, "heldBecause"),
             dispatching: has(&view, DISPATCHING),
@@ -226,7 +257,9 @@ impl State {
             decision: has(&view, DECISION),
             outside: has(&view, OUTSIDE),
             item_block: day(BLOCK, "blockedUntil"),
-            person_block: dview.as_ref().and_then(|d| text(part(d, BLOCK)?, "blockedUntil").map(String::from)),
+            person_block: dview
+                .as_ref()
+                .and_then(|d| text(part(d, BLOCK)?, "blockedUntil").map(String::from)),
             plan,
             missed,
             group: group_of(sys, dview.as_ref())?,
@@ -250,13 +283,21 @@ impl State {
     }
 
     pub fn pending(&self) -> impl Iterator<Item = &Letter> {
-        self.reminders.iter().filter(|r| r.sent.is_none() && !r.withdrawn)
+        self.reminders
+            .iter()
+            .filter(|r| r.sent.is_none() && !r.withdrawn)
     }
 
     /// The highest stage that reached the customer.
     pub fn reached(&self) -> i64 {
-        let sent = self.reminders.iter().filter(|r| r.sent.is_some() && !r.withdrawn);
-        sent.map(|r| r.stage).max().unwrap_or(0).max(self.start_stage)
+        let sent = self
+            .reminders
+            .iter()
+            .filter(|r| r.sent.is_some() && !r.withdrawn);
+        sent.map(|r| r.stage)
+            .max()
+            .unwrap_or(0)
+            .max(self.start_stage)
     }
 
     pub fn blocked(&self, today: &str) -> bool {
@@ -273,7 +314,12 @@ impl State {
             return None;
         }
         let invoice_sent = self.sent.as_ref()?;
-        let last = self.reminders.iter().filter(|r| !r.withdrawn).filter_map(|r| r.sent.as_ref()).max();
+        let last = self
+            .reminders
+            .iter()
+            .filter(|r| !r.withdrawn)
+            .filter_map(|r| r.sent.as_ref())
+            .max();
         let stage = (self.reached() + 1).min(self.group.last_level() + 1);
         let days = match self.group.stages.iter().find(|s| s.level == stage) {
             Some(s) => s.after,
@@ -328,7 +374,11 @@ impl State {
     /// its booking is marked to be reversed.
     pub fn withdraw_pending(&mut self, because: &str) -> Vec<Value> {
         let mut ops = vec![];
-        for r in self.reminders.iter_mut().filter(|r| r.sent.is_none() && !r.withdrawn) {
+        for r in self
+            .reminders
+            .iter_mut()
+            .filter(|r| r.sent.is_none() && !r.withdrawn)
+        {
             r.withdrawn = true;
             let mut values = json!({ "withdrawnBecause": because });
             if r.fee > 0 {
@@ -341,11 +391,15 @@ impl State {
 
     /// End the running plan.
     pub fn end_plan(&mut self, today: &str, reason: &str) -> Vec<Value> {
-        let Some(p) = self.plan.take() else { return vec![] };
+        let Some(p) = self.plan.take() else {
+            return vec![];
+        };
         if reason == "missed" {
             self.missed = Some(today.to_string());
         }
-        vec![json!({ "op": "update", "id": p.id, "types": { PLAN: { "endedOn": today, "endReason": reason } } })]
+        vec![
+            json!({ "op": "update", "id": p.id, "types": { PLAN: { "endedOn": today, "endReason": reason } } }),
+        ]
     }
 
     /// Was less paid than the instalments due by now, days of grace included?
@@ -405,7 +459,10 @@ pub fn debtor_name(view: &Value) -> Option<String> {
         return Some(n.to_string());
     }
     let p = part(view, crate::PERSON)?;
-    let names: Vec<&str> = ["firstName", "lastName"].iter().filter_map(|k| text(p, k)).collect();
+    let names: Vec<&str> = ["firstName", "lastName"]
+        .iter()
+        .filter_map(|k| text(p, k))
+        .collect();
     (!names.is_empty()).then(|| names.join(" "))
 }
 
@@ -413,8 +470,12 @@ pub fn debtor_name(view: &Value) -> Option<String> {
 pub fn year_of(sys: &dyn Host, day: &str) -> Result<Option<String>, String> {
     for id in find(sys, crate::YEAR, Some("status = 'open'"), 500)? {
         let v = sys.get(&id)?;
-        let Some(y) = part(&v, crate::YEAR) else { continue };
-        if text(y, "startDate").is_some_and(|s| s <= day) && text(y, "endDate").is_some_and(|e| day <= e) {
+        let Some(y) = part(&v, crate::YEAR) else {
+            continue;
+        };
+        if text(y, "startDate").is_some_and(|s| s <= day)
+            && text(y, "endDate").is_some_and(|e| day <= e)
+        {
             return Ok(Some(id));
         }
     }

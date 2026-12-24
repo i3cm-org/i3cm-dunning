@@ -57,3 +57,5 @@ nothing further is written. `NextReminder.heldBecause` says why a claim was pass
 | `error` | the open item or something it needs cannot be read |
 
 A portion is one order: if the kernel refuses one item, the portion is rolled back and tried again.
+Until that item is put right, the items after it wait as well: in `remind` for their reminder, in `settle`
+also for being reminded again after a payment was taken back. The runs of the schedules show the error.

@@ -2,8 +2,8 @@
 
 use serde_json::{Value, json};
 
-use crate::state::Group;
 use crate::money::money;
+use crate::state::Group;
 use crate::{CONFIG, GROUP, Host, STAGE, config, find, module_room};
 
 /// Lifecycle hook, as the module's account. Leaves alone what exists.
@@ -22,8 +22,10 @@ pub fn setup(host: &dyn Host, _params: &Value) -> Result<Value, String> {
                 "instalmentGraceDays": g.grace } } }));
             for s in &g.stages {
                 let name = format!("inv_stage_{}", s.level);
-                ops.push(json!({ "op": "create", "ref": name, "room": room, "types": { STAGE: {
-                    "level": s.level, "afterDays": s.after, "fee": money(s.fee, "EUR") } } }));
+                ops.push(
+                    json!({ "op": "create", "ref": name, "room": room, "types": { STAGE: {
+                    "level": s.level, "afterDays": s.after, "fee": money(s.fee, "EUR") } } }),
+                );
                 ops.push(json!({ "op": "link", "reference": "invoicing:Stage.stageGroup", "from": name, "to": "inv_group" }));
             }
             "inv_group".to_string()

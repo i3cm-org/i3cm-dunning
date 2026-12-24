@@ -19,9 +19,18 @@ const FRESH_DAYS: i64 = 3;
 fn booked_through(sys: &dyn Host, today: &str) -> Result<Option<String>, String> {
     let recent = dates::add(today, -FRESH_DAYS);
     let mut latest = None;
-    for id in find(sys, PAYMENTS, Some(&format!("bookedThrough >= '{recent}'")), 500)? {
+    for id in find(
+        sys,
+        PAYMENTS,
+        Some(&format!("bookedThrough >= '{recent}'")),
+        500,
+    )? {
         let v = sys.get(&id)?;
-        latest = latest.max(part(&v, PAYMENTS).and_then(|p| text(p, "bookedThrough")).map(String::from));
+        latest = latest.max(
+            part(&v, PAYMENTS)
+                .and_then(|p| text(p, "bookedThrough"))
+                .map(String::from),
+        );
     }
     Ok(latest)
 }
@@ -56,7 +65,13 @@ pub fn remind(host: &dyn Host, _params: &Value) -> Result<Value, String> {
 }
 
 /// One item: write the reminder, ask for a decision, or say why not. Answers whether it went on.
-fn step(sys: &dyn Host, item: &str, set: &Books, today: &str, booked: &str) -> Result<bool, String> {
+fn step(
+    sys: &dyn Host,
+    item: &str,
+    set: &Books,
+    today: &str,
+    booked: &str,
+) -> Result<bool, String> {
     let mut ops = vec![];
     let hold = |mut ops: Vec<Value>, why: &str| {
         ops.push(json!({ "op": "update", "id": item, "types": { NEXT: { "checkedOn": today, "heldBecause": why } } }));
@@ -100,7 +115,13 @@ fn step(sys: &dyn Host, item: &str, set: &Books, today: &str, booked: &str) -> R
     if booked < on.as_str() {
         return hold(ops, "paymentsNotBooked");
     }
-    let Some(level) = state.group.stages.iter().find(|s| s.level == stage).cloned() else {
+    let Some(level) = state
+        .group
+        .stages
+        .iter()
+        .find(|s| s.level == stage)
+        .cloned()
+    else {
         state.decision = true;
         ops.push(json!({ "op": "attach", "id": item, "type": DECISION, "values": { "decisionSince": today } }));
         ops.extend(state.reconcile(today));
@@ -128,10 +149,12 @@ fn write_reminder(
     let (stage, fee) = (level.level, level.fee);
     let mut accounts = None;
     if fee > 0 {
-        let (Some(r), Some(f), Some(y)) = (&set.receivables, &set.fees, year_of(sys, today)?) else {
+        // what cannot be read counts as missing, so that one item does not stop the others
+        let year = year_of(sys, today).unwrap_or(None);
+        let (Some(r), Some(f), Some(y)) = (&set.receivables, &set.fees, year) else {
             return Ok(None);
         };
-        if !makes_items(sys, r)? || level.currency != state.currency {
+        if !makes_items(sys, r).unwrap_or(false) || level.currency != state.currency {
             return Ok(None);
         }
         accounts = Some((r, f, y));
@@ -156,14 +179,32 @@ fn write_reminder(
             debtor: state.debtor.as_deref(),
             currency: &state.currency,
         };
-        let (entry, more) = entry_ops(&data, &[
-            Booking { account: receivables, debit: true, amount: fee },
-            Booking { account: fees, debit: false, amount: fee },
-        ]);
+        let (entry, more) = entry_ops(
+            &data,
+            &[
+                Booking {
+                    account: receivables,
+                    debit: true,
+                    amount: fee,
+                },
+                Booking {
+                    account: fees,
+                    debit: false,
+                    amount: fee,
+                },
+            ],
+        );
         ops.extend(more);
         ops.push(json!({ "op": "link", "reference": "invoicing:Reminder.feeEntry", "from": name, "to": entry }));
     }
-    state.reminders.push(crate::state::Letter { id: name, number, stage, sent: None, withdrawn: false, fee });
+    state.reminders.push(crate::state::Letter {
+        id: name,
+        number,
+        stage,
+        sent: None,
+        withdrawn: false,
+        fee,
+    });
     Ok(Some(ops))
 }
 
@@ -174,15 +215,29 @@ pub fn settle(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     let sys = sys.as_ref();
     module_only(host, sys)?;
     let today = sys.today()?;
-    let items = find(sys, SETTLE, Some("checkedOn.empty() or checkedOn < today()"), PORTION)?;
+    let items = find(
+        sys,
+        SETTLE,
+        Some("checkedOn.empty() or checkedOn < today()"),
+        PORTION,
+    )?;
     for item in &items {
         let Ok(mut state) = State::load(sys, item) else {
-            write(sys, vec![json!({ "op": "update", "id": item, "types": { SETTLE: { "checkedOn": today } } })])?;
+            write(
+                sys,
+                vec![
+                    json!({ "op": "update", "id": item, "types": { SETTLE: { "checkedOn": today } } }),
+                ],
+            )?;
             continue;
         };
         let mut ops = vec![];
         if state.cleared {
-            for (on, t) in [(state.item_block.is_some(), BLOCK), (state.decision, DECISION), (state.outside, OUTSIDE)] {
+            for (on, t) in [
+                (state.item_block.is_some(), BLOCK),
+                (state.decision, DECISION),
+                (state.outside, OUTSIDE),
+            ] {
                 if on {
                     ops.push(json!({ "op": "detach", "id": item, "type": t }));
                 }
@@ -211,16 +266,26 @@ pub fn decide(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let today = sys.today()?;
     let mut state = State::load_billed(sys, id)?;
     if !state.decision || state.cleared {
-        return Err(error("invoicing.wrong_state", 409, "there is nothing to decide for this claim",
-            "A decision is asked for after the last reminder.", json!({ "id": id })));
+        return Err(error(
+            "invoicing.wrong_state",
+            409,
+            "there is nothing to decide for this claim",
+            "A decision is asked for after the last reminder.",
+            json!({ "id": id }),
+        ));
     }
     state.decision = false;
     let mut ops = vec![json!({ "op": "detach", "id": id, "type": DECISION })];
     match answer {
         "remind" => {
             let Some(last) = state.group.stages.last().cloned() else {
-                return Err(error("invoicing.no_stages", 409, "the customer group has no reminder stage",
-                    "Add a stage to the group first.", json!({ "id": id })));
+                return Err(error(
+                    "invoicing.no_stages",
+                    409,
+                    "the customer group has no reminder stage",
+                    "Add a stage to the group first.",
+                    json!({ "id": id }),
+                ));
             };
             let more = write_reminder(sys, &mut state, &last, &books(sys)?, &today)?;
             ops.extend(more.ok_or_else(|| {
@@ -232,8 +297,13 @@ pub fn decide(host: &dyn Host, params: &Value) -> Result<Value, String> {
         "wait" => {
             let until = needs(params, "until")?;
             if dates::parse(until).is_none() || until < today.as_str() {
-                return Err(error("invoicing.bad_date", 422, "the last day of the block is no day from today on",
-                    "Give a day as YYYY-MM-DD, today or later.", json!({ "parameter": "until", "value": until })));
+                return Err(error(
+                    "invoicing.bad_date",
+                    422,
+                    "the last day of the block is no day from today on",
+                    "Give a day as YYYY-MM-DD, today or later.",
+                    json!({ "parameter": "until", "value": until }),
+                ));
             }
             let values = json!({ "blockReason": needs(params, "note")?, "blockedUntil": until });
             ops.push(if state.item_block.is_some() {
@@ -251,8 +321,13 @@ pub fn decide(host: &dyn Host, params: &Value) -> Result<Value, String> {
             ops.push(json!({ "op": "attach", "id": id, "type": OUTSIDE, "values": values }));
         }
         other => {
-            return Err(error("invoicing.bad_answer", 422, "the answer is not known",
-                "Answer remind, wait or outside, or agree instalments.", json!({ "answer": other })));
+            return Err(error(
+                "invoicing.bad_answer",
+                422,
+                "the answer is not known",
+                "Answer remind, wait or outside, or agree instalments.",
+                json!({ "answer": other }),
+            ));
         }
     }
     ops.extend(state.reconcile(&today));
@@ -265,15 +340,21 @@ pub fn confirm_payments(host: &dyn Host, params: &Value) -> Result<Value, String
     clerk_only(host)?;
     let date = day(params, "date", &host.today()?)?;
     let name = local("payments", &date);
-    let done = host.order(&json!([{ "op": "create", "ref": name, "room": module_room(host)?,
-        "types": { PAYMENTS: { "bookedThrough": date } } }]))?;
+    let done = host.order(
+        &json!([{ "op": "create", "ref": name, "room": module_room(host)?,
+        "types": { PAYMENTS: { "bookedThrough": date } } }]),
+    )?;
     Ok(json!({ "id": done[&name], "bookedThrough": date }))
 }
 
 /// Hook `before` on creating a `PaymentsMark`: nobody confirms days to come.
 pub fn guard_mark(host: &dyn Host, params: &Value) -> Result<Value, String> {
     hook_only(params)?;
-    day(&params["op"]["types"][PAYMENTS], "bookedThrough", &host.today()?)?;
+    day(
+        &params["op"]["types"][PAYMENTS],
+        "bookedThrough",
+        &host.today()?,
+    )?;
     Ok(json!({}))
 }
 
@@ -309,9 +390,17 @@ pub fn dunning_state(host: &dyn Host, params: &Value) -> Result<Value, String> {
         } else if booked_through(sys, &today)?.is_none() {
             Some("paymentsNotBooked")
         } else {
-            s.held.as_deref().filter(|_| s.checked.as_deref() == Some(&today))
+            s.held
+                .as_deref()
+                .filter(|_| s.checked.as_deref() == Some(&today))
         };
-        let state = if s.reached() > 0 { "reminded" } else if s.due < today { "overdue" } else { "sent" };
+        let state = if s.reached() > 0 {
+            "reminded"
+        } else if s.due < today {
+            "overdue"
+        } else {
+            "sent"
+        };
         (state, why)
     };
     let debtor = match &s.debtor {

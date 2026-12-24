@@ -189,15 +189,18 @@ pub(crate) fn day(params: &Value, key: &str, today: &str) -> Result<String, Stri
 }
 
 pub(crate) fn module_room(host: &dyn Host) -> Result<String, String> {
-    host.rooms()?[ROOM].as_str().map(String::from).ok_or_else(|| {
-        error(
-            "invoicing.no_room",
-            409,
-            "the module's room is missing",
-            "Ask the operator to sync the module.",
-            json!({}),
-        )
-    })
+    host.rooms()?[ROOM]
+        .as_str()
+        .map(String::from)
+        .ok_or_else(|| {
+            error(
+                "invoicing.no_room",
+                409,
+                "the module's room is missing",
+                "Ask the operator to sync the module.",
+                json!({}),
+            )
+        })
 }
 
 pub(crate) fn not_allowed(what: &str) -> String {
@@ -271,7 +274,9 @@ pub(crate) fn next_number(
         .unwrap_or(0)
         + 1;
     let op = match &counter {
-        Some((id, _)) => json!({ "op": "update", "id": id, "types": { COUNTER: { "last": last } } }),
+        Some((id, _)) => {
+            json!({ "op": "update", "id": id, "types": { COUNTER: { "last": last } } })
+        }
         None => json!({ "op": "create", "ref": local("counter", &series), "room": room,
             "types": { COUNTER: { "series": series, "last": last } } }),
     };

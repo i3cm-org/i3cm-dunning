@@ -79,7 +79,10 @@ impl Guest for Invoicing {
             "settle" => dunning::settle(&host, &p),
             "setup" => setup::setup(&host, &p),
             "cancel" => not_available("cancelling an invoice", "accounting: cancelling an entry"),
-            "startRun" => not_available("the invoice run", "accounting: entries waiting for an invoice"),
+            "startRun" => not_available(
+                "the invoice run",
+                "accounting: entries waiting for an invoice",
+            ),
             other => Err(error(
                 "invoicing.unknown_operation",
                 404,

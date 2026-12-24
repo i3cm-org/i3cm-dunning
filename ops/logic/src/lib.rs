@@ -7,6 +7,7 @@
 //! What has to happen next at an open item is worked out in one place, `state::State::reconcile`;
 //! schedules write the reminders that are due and tidy up what was paid (`dunning`).
 
+pub mod articles;
 pub mod billing;
 pub mod dates;
 pub mod dunning;
@@ -63,6 +64,8 @@ pub trait Host {
     fn may(&self, id: &str, art: &str) -> Result<bool, String>;
     /// `{"where"?, "after"?, "limit"?}` on a type; answers `{"items": [...], "next": id | null}`.
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String>;
+    /// Run an operation of another module (`ns:op`) in the same order, as the same identity.
+    fn call(&self, op: &str, params: &Value) -> Result<Value, String>;
     /// The rooms of this module in the tenant as `{name: id}`.
     fn rooms(&self) -> Result<Value, String>;
     /// The account the handle acts as.

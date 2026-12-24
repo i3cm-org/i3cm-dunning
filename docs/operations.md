@@ -6,6 +6,7 @@ the tenant's time zone.
 | Operation | Parameters | Profile | What it does |
 |---|---|---|---|
 | `issue` | `id` of a draft | `issuer` | numbers, books and freezes the invoice |
+| `addArticle` | `id` of a draft, `article`, `quantity`, `account` | `author` | needs `catalog` and its profile `reader`: a new position with text, unit and price of an article |
 | `copyAsDraft` | `id` of an invoice | `author` | a new draft with the same customer, texts and positions |
 | `markSent` | `id`, `date`? | `clerk` | the letter went out: an open item stands for its invoice, or a reminder |
 | `markReturned` | `id`, `date`? | `clerk` | the letter did not arrive; it has to go out again |
@@ -25,6 +26,18 @@ or a person.
 may refuse one of them with `integrity.not_unique`: call it again, no number is lost.
 
 `dunningState` names the customer only to callers who may read the person.
+
+## Goods
+
+A position may name an article of `catalog` (`article`). If `stock` is active, `issue` calls
+`stock:handOver` with the articles sold, in the same order:
+
+- Normally `stock` notes them as still to be handed out. The caller needs no profile of `stock`.
+- With `handedOver` and `handedOverFrom` (a `stock:Location`) they leave the stock at once; the caller
+  needs `stock:user`. What is not there stays open, and the invoice is issued all the same.
+
+The answer of `stock` is in `handOver`. Quantities are rounded to three decimals. Articles that are not
+kept in stock are passed over.
 
 ## Rounding
 

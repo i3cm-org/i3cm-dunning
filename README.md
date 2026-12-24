@@ -14,6 +14,8 @@ The module is under development: nothing is released, and names may still change
 - **Reminders.** Each customer group has stages: after so many days, at this fee. A schedule writes
   the reminders that are due, each with a number of its own. A fee is booked as a claim of its own
   and is never reminded itself.
+- **Articles and goods**, if the modules `catalog` and `stock` are active: a position takes text and
+  price of an article, and issuing notes what is still to be handed out, or takes it out at once.
 - **Exceptions.** A block until a day (for one claim or a whole person), instalments, a returned
   letter, claims taken over from before.
 - **The end.** After the last stage somebody decides: remind once more, wait, agree instalments, or
@@ -31,6 +33,7 @@ the last three days that all payments are booked. Otherwise people would be remi
 | Issuing many prepared entries at once (`startRun`) | answers `invoicing.not_available` |
 | Reversing the fee of a reminder taken back | the reminder is marked `feeToReverse` |
 | Companies as customers | persons only, as in `accounting` |
+| Sets whose parts are taxed differently | a position per part, by hand |
 | Tasks for the clerk | the views `toSend` and `decisions` |
 
 ## Setting up

@@ -8,17 +8,19 @@ use crate::{
     ACCOUNT, Host, INVOICE, LINE, end_of, error, int, local, module_room, needs, part, text,
 };
 
-/// Type that exists in a tenant only while `stock` is active there.
-const HAND_OVER: &str = "stock:HandOver";
+/// Most articles `stock` takes in one call.
+const MAX_ARTICLES: usize = 200;
 
-/// Is `stock` active in the tenant? A type of a module that is not active cannot be listed; a read
-/// that fails does not harm the order.
-pub fn stock_active(sys: &dyn Host) -> bool {
-    sys.query(HAND_OVER, &json!({ "limit": 1 })).is_ok()
+/// Is `stock` active in the tenant? Being installed is not enough: a call would fail then, and with
+/// it the whole order.
+pub fn stock_active(sys: &dyn Host) -> Result<bool, String> {
+    let all = sys.modules()?;
+    let mut all = all.as_array().into_iter().flatten();
+    Ok(all.any(|m| m["name"] == "stock" && m["active"] == true))
 }
 
-/// What the positions sell of each article, in the order they name it. Deductions hand nothing out;
-/// stock counts in thousandths.
+/// What the positions sell of each article, in the order they name it, deductions taken off and
+/// rounded once to the thousandths `stock` counts in.
 pub fn sold(lines: &[(i64, Map<String, Value>, String)]) -> Vec<(String, i128)> {
     let mut out: Vec<(String, i128)> = vec![];
     for (_, l, _) in lines {
@@ -29,16 +31,28 @@ pub fn sold(lines: &[(i64, Map<String, Value>, String)]) -> Vec<(String, i128)> 
             .get("quantity")
             .and_then(|q| parse_value(q).ok())
             .unwrap_or(0);
-        let quantity = thousandths(quantity);
-        if quantity <= 0 {
-            continue;
-        }
         match out.iter_mut().find(|(a, _)| a == article) {
             Some((_, sum)) => *sum = sum.saturating_add(quantity),
             None => out.push((article.to_string(), quantity)),
         }
     }
+    for (_, sum) in out.iter_mut() {
+        *sum = thousandths(*sum);
+    }
+    out.retain(|(_, sum)| *sum > 0);
     out
+}
+
+/// The invoice cannot be issued because of its goods; `cause` is what `stock` said.
+fn refused(invoice: &str, why: &str, sold: &[(String, i128)], cause: Value) -> String {
+    let articles: Vec<&String> = sold.iter().map(|(a, _)| a).take(MAX_ARTICLES).collect();
+    error(
+        "invoicing.goods_refused",
+        409,
+        &format!("the goods of the invoice cannot be handed over to `stock`: {why}"),
+        "Correct the articles of the positions, or how the goods are handed out, then issue it again.",
+        json!({ "id": invoice, "articles": articles, "cause": cause }),
+    )
 }
 
 /// Note at `stock` what is to be handed out for an issued invoice, or take it out at once when it
@@ -49,6 +63,14 @@ pub fn hand_over(
     sold: &[(String, i128)],
     from: Option<&str>,
 ) -> Result<Value, String> {
+    if sold.len() > MAX_ARTICLES {
+        return Err(refused(
+            invoice,
+            "more than 200 different articles",
+            sold,
+            Value::Null,
+        ));
+    }
     let lines: Vec<Value> = sold
         .iter()
         .map(|(a, q)| json!({ "article": a, "quantity": format_decimal(*q) }))
@@ -59,7 +81,24 @@ pub fn hand_over(
         p["now"] = json!(true);
         p["location"] = json!(location);
     }
-    host.call("stock:handOver", &p)
+    let out = host.call("stock:handOver", &p).map_err(|e| {
+        let cause: Value = serde_json::from_str(&e).unwrap_or(json!(e));
+        let why = cause["description"]
+            .as_str()
+            .unwrap_or("it refused them")
+            .to_string();
+        refused(invoice, &why, sold, cause)
+    })?;
+    // somebody used the key of this invoice before: its goods would be missing without a word
+    if out["repeated"] == true {
+        return Err(refused(
+            invoice,
+            "they were handed over before",
+            sold,
+            Value::Null,
+        ));
+    }
+    Ok(out)
 }
 
 fn unfit(article: &str, reason: &str, hint: &str) -> String {
@@ -79,16 +118,18 @@ pub fn add_article(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = needs(params, "id")?;
     let article = needs(params, "article")?;
     let account = needs(params, "account")?;
-    let quantity = needs(params, "quantity")?;
-    if parse_value(&params["quantity"]).is_err() {
-        return Err(error(
-            "invoicing.bad_quantity",
-            422,
-            "the quantity is not a number",
-            "Give it as text, such as \"2\" or \"0.5\".",
-            json!({ "quantity": quantity }),
-        ));
-    }
+    let quantity = parse_value(&params["quantity"])
+        .ok()
+        .filter(|q| *q > 0)
+        .ok_or_else(|| {
+            error(
+                "invoicing.bad_quantity",
+                422,
+                "the quantity is not a number above zero",
+                "Give it as text, such as \"2\" or \"0.5\".",
+                json!({ "quantity": params["quantity"] }),
+            )
+        })?;
     let view = host.get(id)?;
     let inv = part(&view, INVOICE).ok_or_else(|| {
         error(
@@ -137,7 +178,15 @@ pub fn add_article(host: &dyn Host, params: &Value) -> Result<Value, String> {
         ));
     }
     let aview = host.get(account)?;
-    let taxed = part(&aview, ACCOUNT).and_then(|a| text(a, "vatCategory")) == Some("S");
+    let ledger = part(&aview, ACCOUNT);
+    if ledger.and_then(|a| text(a, "kind")) != Some("revenue") {
+        return Err(unfit(
+            article,
+            "the account is no revenue account",
+            "Choose a revenue account.",
+        ));
+    }
+    let taxed = ledger.and_then(|a| text(a, "vatCategory")) == Some("S");
     if price["taxClass"]
         .as_str()
         .is_some_and(|c| (c != "none") != taxed)
@@ -158,7 +207,7 @@ pub fn add_article(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     let name = local("article", &format!("{id}_{last}"));
     let mut values = json!({
-        "position": last + 1, "description": data["name"], "quantity": quantity,
+        "position": last + 1, "description": data["name"], "quantity": format_decimal(quantity),
         "unitPrice": price["price"]["amount"], "priceIncludesTax": price["includesTax"] == true,
         "article": article,
     });

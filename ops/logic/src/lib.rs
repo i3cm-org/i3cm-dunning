@@ -66,6 +66,8 @@ pub trait Host {
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String>;
     /// Run an operation of another module (`ns:op`) in the same order, as the same identity.
     fn call(&self, op: &str, params: &Value) -> Result<Value, String>;
+    /// The modules of the instance: `[{"name", "active", …}]`, `active` for this tenant.
+    fn modules(&self) -> Result<Value, String>;
     /// The rooms of this module in the tenant as `{name: id}`.
     fn rooms(&self) -> Result<Value, String>;
     /// The account the handle acts as.

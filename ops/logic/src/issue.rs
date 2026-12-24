@@ -309,7 +309,7 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     // goods: without `stock` there is nothing to hand out
     let sold = articles::sold(&lines);
-    let stock = !sold.is_empty() && articles::stock_active(sys);
+    let stock = !sold.is_empty() && articles::stock_active(sys)?;
     let from = if stock && inv.get("handedOver") == Some(&json!(true)) {
         let from = text(inv, "handedOverFrom");
         if from.is_none() {

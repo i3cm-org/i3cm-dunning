@@ -36,8 +36,14 @@ A position may name an article of `catalog` (`article`). If `stock` is active, `
 - With `handedOver` and `handedOverFrom` (a `stock:Location`) they leave the stock at once; the caller
   needs `stock:user`. What is not there stays open, and the invoice is issued all the same.
 
-The answer of `stock` is in `handOver`. Quantities are rounded to three decimals. Articles that are not
-kept in stock are passed over.
+The answer of `stock` is in `handOver`. Quantities are added up per article, deductions taken off, and
+the sum is rounded to three decimals. Articles that are not kept in stock are passed over.
+
+If `stock` refuses the goods, for instance because an article is gone, the invoice is not issued:
+`invoicing.goods_refused` names the articles and, in `cause`, what `stock` said.
+
+`addArticle` checks that an article with VAT goes to a revenue account with VAT and the other way
+round. It does not know which rate is the reduced one: choose the account accordingly.
 
 ## Rounding
 

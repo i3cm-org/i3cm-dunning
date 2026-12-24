@@ -434,9 +434,6 @@ impl Host for As<'_> {
     }
     fn query(&self, t: &str, f: &Value) -> Result<Value, String> {
         let w = self.0;
-        if t == "stock:HandOver" && !w.stock.get() {
-            return Err(error("type.unknown", 404, t, "", json!({})));
-        }
         let today = w.today.borrow().clone();
         let matches = |id: &String| {
             let v = w.view(id);
@@ -482,6 +479,13 @@ impl Host for As<'_> {
         match op {
             "stock:handOver" => {
                 assert_eq!(self.0.view(p["concerns"].as_str().unwrap())["frozen"], true);
+                assert!(self.0.stock.get(), "a call to a module that is not active fails the order");
+                if p["lines"][0]["article"] == "gone" {
+                    return Err(error("object.not_found", 404, "no such object", "", json!({})));
+                }
+                if p["lines"][0]["article"] == "twice" {
+                    return Ok(json!({ "handOver": "h0", "repeated": true }));
+                }
                 self.0.calls.borrow_mut().push(p.clone());
                 Ok(json!({ "handOver": "h1" }))
             }
@@ -497,6 +501,10 @@ impl Host for As<'_> {
             }
             other => panic!("call {other}"),
         }
+    }
+    fn modules(&self) -> Result<Value, String> {
+        // installed on the instance all the time, active in the tenant or not
+        Ok(json!([{ "name": "accounting", "active": true }, { "name": "stock", "active": self.0.stock.get() }]))
     }
     fn rooms(&self) -> Result<Value, String> {
         Ok(json!({ "invoicing": "room-inv" }))
@@ -1279,12 +1287,17 @@ fn an_article_becomes_a_position() {
     let l = out["id"].as_str().unwrap();
     assert_eq!(w.attr(l, LINE, "description"), "Shirt");
     assert_eq!(w.attr(l, LINE, "priceIncludesTax"), true);
-    for (article, account) in [("old", "rev19"), ("set", "rev19"), ("shirt", "rev0")] {
+    for (article, account) in [("old", "rev19"), ("set", "rev19"), ("shirt", "rev0"), ("shirt", "recv")] {
         let e = w.fails(articles::add_article, p(article, account));
         assert_eq!(
             e["error_id"], "invoicing.article_unfit",
             "{article} {account}"
         );
+    }
+    for quantity in [json!("0"), json!("-1"), json!("x"), json!(null)] {
+        let mut q = p("shirt", "rev19");
+        q["quantity"] = quantity;
+        assert_eq!(w.fails(articles::add_article, q)["error_id"], "invoicing.bad_quantity");
     }
     // 5.00 + 0.95, and 4 shirts at 15.00 each; without `stock` nothing is handed out
     let out = w.run(issue::issue, json!({ "id": d }));
@@ -1317,7 +1330,7 @@ fn goods_are_noted_or_handed_out_on_issue() {
     let asked = w.calls.borrow_mut().pop().unwrap();
     assert_eq!(
         asked["lines"],
-        json!([{ "article": "shirt", "quantity": "4.333" }])
+        json!([{ "article": "shirt", "quantity": "3.333" }])
     );
     assert!(asked["now"].is_null());
     // handed out already: from where is needed
@@ -1337,6 +1350,20 @@ fn goods_are_noted_or_handed_out_on_issue() {
         (&asked["now"], &asked["location"]),
         (&json!(true), &json!("shelf"))
     );
+    // summed first, rounded once
+    let d = goods(&[("0.3333", "15", "rev0"), ("0.3333", "15", "rev0"), ("0.3334", "15", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    assert_eq!(w.calls.borrow_mut().pop().unwrap()["lines"][0]["quantity"], "1.00");
+    // what `stock` refuses is told with the articles
+    for article in ["gone", "twice"] {
+        let d = goods(&[("1", "15", "rev0")]);
+        let l = first_end(&w.view(&d), "lines").unwrap();
+        w.set(&l, LINE, json!({ "article": article }));
+        let e = issue::issue(&As(&w, false), &json!({ "id": d })).unwrap_err();
+        let e: Value = serde_json::from_str(&e).unwrap();
+        assert_eq!(e["error_id"], "invoicing.goods_refused");
+        assert_eq!(e["params"]["articles"], json!([article]));
+    }
     // positions without an article are nobody's goods
     let d = w.draft(&[("1", "5", "rev0")]);
     w.run(issue::issue, json!({ "id": d }));

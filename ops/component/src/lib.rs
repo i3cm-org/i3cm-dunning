@@ -43,6 +43,9 @@ impl<C: Borrow<Connection>> Host for Kernel<C> {
     fn call(&self, op: &str, params: &Value) -> Result<Value, String> {
         parse(self.0.borrow().call(op, &params.to_string()))
     }
+    fn modules(&self) -> Result<Value, String> {
+        parse(self.0.borrow().modules())
+    }
     fn me(&self) -> String {
         self.0.borrow().me()
     }

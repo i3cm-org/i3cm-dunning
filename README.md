@@ -1,10 +1,72 @@
 # i3cm-dunning
 
-The dunning module of i3cm, namespace `dunning:`: reminders for overdue
-receivables.
+The invoicing module of i3cm, namespace `invoicing:`. It issues invoices, books them in
+[`accounting`](https://github.com/i3cm-org/i3cm-accounting) and reminds customers of claims that
+are overdue.
 
-This repository will hold the module. It is at the concept stage: there is no
-code yet and nothing is released.
+The module is under development: nothing is released, and names may still change.
+
+## What it does
+
+- **Invoices.** A draft has positions with quantity, unit price and revenue account. A price is net
+  or an end price with VAT. Issuing gives the invoice its number, books it, finalizes the entry and
+  freezes the invoice, all in one order: either everything happens or nothing.
+- **Reminders.** Each customer group has stages: after so many days, at this fee. A schedule writes
+  the reminders that are due, each with a number of its own. A fee is booked as a claim of its own
+  and is never reminded itself.
+- **Exceptions.** A block until a day (for one claim or a whole person), instalments, a returned
+  letter, claims taken over from before.
+- **The end.** After the last stage somebody decides: remind once more, wait, agree instalments, or
+  pursue the claim elsewhere.
+
+Reminders are written only when dunning is switched on, and only while somebody confirmed within
+the last three days that all payments are booked. Otherwise people would be reminded who have paid.
+
+## Not yet
+
+| Missing | Until then |
+|---|---|
+| Making the PDF, sending by mail or letter | `markSent` records that a letter went out |
+| Cancelling an issued invoice (`cancel`) | answers `invoicing.not_available` |
+| Issuing many prepared entries at once (`startRun`) | answers `invoicing.not_available` |
+| Reversing the fee of a reminder taken back | the reminder is marked `feeToReverse` |
+| Companies as customers | persons only, as in `accounting` |
+| Tasks for the clerk | the views `toSend` and `decisions` |
+
+## Setting up
+
+1. Activate `accounting`, then `invoicing`. Activation makes the customer group "Standard" (14 days
+   to pay, two stages of 14 days, no fee) and the settings.
+2. In the settings (`invoicing:Config`) link the account of receivables; it must have open items.
+   With fees, link an account for them too.
+3. For each VAT rate add an `invoicing:TaxAccount`.
+4. Fill in `accounting:Issuer` with name, address and tax number, and open a fiscal year.
+5. Assign the profiles. Switch `dunningActive` on when dunning may begin.
+
+| Profile | For |
+|---|---|
+| `invoicing:reader` | who only looks things up |
+| `invoicing:author` | who writes drafts |
+| `invoicing:issuer` | who issues invoices; needs no profile of `accounting` |
+| `invoicing:clerk` | who looks after dunning |
+| `invoicing:admin` | settings and customer groups |
+
+A flat reminder fee towards consumers may not hold in Germany; the fee is 0 until you set one.
+
+The operations are described in [docs/operations.md](docs/operations.md).
+
+## Building
+
+```sh
+cd ops && cargo test --workspace
+cargo build --release --target wasm32-wasip2 -p invoicing-ops
+```
+
+The types need the kernel's `typecat` and the module `accounting`:
+
+```sh
+node $KERNEL/tools/typecat/typecat.mjs types --module accounting-0.6.0.tar.gz --module . --out catalog.json
+```
 
 ## License
 

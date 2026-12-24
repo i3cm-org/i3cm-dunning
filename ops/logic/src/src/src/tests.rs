@@ -1,0 +1,1236 @@
+//! Whole flows against a small stand-in for the kernel and `accounting`: it carries out the orders
+//! it is given, keeps both ends of references, refuses writes to frozen objects, and runs the hooks
+//! on open items the way the kernel does.
+
+use super::*;
+use crate::money::{CENT, parse_decimal};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+
+/// `(reference, end at the holder, end at the target)`.
+const REFS: &[(&str, &str, &str)] = &[
+    (
+        "accounting:JournalEntry.fiscalYear",
+        "fiscalYear",
+        "entries",
+    ),
+    ("accounting:JournalEntry.debtor", "debtor", "entries"),
+    ("accounting:JournalLine.entry", "entry", "lines"),
+    ("accounting:JournalLine.account", "account", "lines"),
+    ("accounting:OpenItem.line", "line", "openItem"),
+    ("accounting:OpenItem.debtor", "debtor", "openItems"),
+    ("invoicing:Invoice.customer", "customer", "invoices"),
+    ("invoicing:Invoice.entry", "entry", "invoice"),
+    ("invoicing:Invoice.issuedBy", "issuedBy", "issuedInvoices"),
+    ("invoicing:Line.invoice", "invoice", "lines"),
+    ("invoicing:Line.account", "account", "invoiceLines"),
+    (
+        "invoicing:Billing.billedInvoice",
+        "billedInvoice",
+        "billings",
+    ),
+    ("invoicing:Reminder.item", "item", "reminders"),
+    ("invoicing:Reminder.feeEntry", "feeEntry", "reminderFee"),
+    (
+        "invoicing:InstalmentPlan.planItem",
+        "planItem",
+        "instalmentPlans",
+    ),
+    ("invoicing:Instalment.plan", "plan", "instalments"),
+    ("invoicing:Stage.stageGroup", "stageGroup", "stages"),
+    ("invoicing:Config.defaultGroup", "defaultGroup", "defaultOf"),
+    (
+        "invoicing:Config.receivables",
+        "receivables",
+        "receivablesOf",
+    ),
+    ("invoicing:Config.feeAccount", "feeAccount", "feesOf"),
+    (
+        "invoicing:TaxAccount.taxBookedOn",
+        "taxBookedOn",
+        "taxRates",
+    ),
+    (
+        "invoicing:Customer.customerGroup",
+        "customerGroup",
+        "customers",
+    ),
+];
+
+struct World {
+    objects: RefCell<BTreeMap<String, Value>>,
+    today: RefCell<String>,
+    counter: Cell<u32>,
+    clerk: Cell<bool>,
+    issuer: Cell<bool>,
+}
+
+struct As<'a>(&'a World, bool);
+
+fn eur(s: &str) -> Value {
+    json!({ "amount": s, "currency": "EUR" })
+}
+
+impl World {
+    /// An association with accounts, a year, an issuer and one customer, set up as on activation.
+    fn new() -> World {
+        let w = World {
+            objects: RefCell::default(),
+            today: RefCell::new("2027-01-10".into()),
+            counter: Cell::new(0),
+            clerk: Cell::new(true),
+            issuer: Cell::new(true),
+        };
+        w.put(
+            "recv",
+            ACCOUNT,
+            json!({ "number": "1200", "kind": "asset", "openItems": true }),
+        );
+        w.put(
+            "rev19",
+            ACCOUNT,
+            json!({ "number": "8400", "kind": "revenue", "vatCategory": "S", "vatRate": "19.00" }),
+        );
+        w.put(
+            "rev0",
+            ACCOUNT,
+            json!({ "number": "8100", "kind": "revenue", "vatCategory": "E" }),
+        );
+        w.put(
+            "vat19",
+            ACCOUNT,
+            json!({ "number": "1776", "kind": "liability" }),
+        );
+        w.put(
+            "fees",
+            ACCOUNT,
+            json!({ "number": "8600", "kind": "revenue" }),
+        );
+        w.put(
+            "y27",
+            YEAR,
+            json!({ "status": "open", "startDate": "2027-01-01", "endDate": "2027-12-31" }),
+        );
+        w.put("iss", ISSUER, json!({ "name": "TSV", "street": "Weg 1", "postcode": "10115", "city": "Berlin", "taxNumber": "27/1" }));
+        w.put(
+            "erika",
+            PERSON,
+            json!({ "firstName": "Erika", "lastName": "Muster" }),
+        );
+        w.attach("erika", DEBTOR, json!({ "street": "Allee 2", "postcode": "10117", "city": "Berlin", "country": "DE", "email": "e@example.org" }));
+        w.put("tax19", TAX_ACCOUNT, json!({ "rate": "19" }));
+        w.link("invoicing:TaxAccount.taxBookedOn", "tax19", "vat19");
+        setup::setup(&As(&w, true), &json!({ "on": "activate" })).unwrap();
+        let cfg = w.only(CONFIG);
+        w.link("invoicing:Config.receivables", &cfg, "recv");
+        w.link("invoicing:Config.feeAccount", &cfg, "fees");
+        w.set(&cfg, CONFIG, json!({ "dunningActive": true }));
+        w
+    }
+    fn put(&self, id: &str, t: &str, values: Value) {
+        let v = json!({ "id": id, "room": "room", "parts": [{ "type": t, "attributes": values }], "references": {}, "_version": 1, "frozen": false });
+        assert!(
+            self.objects.borrow_mut().insert(id.into(), v).is_none(),
+            "{id} twice"
+        );
+    }
+    fn attach(&self, id: &str, t: &str, values: Value) {
+        let mut o = self.objects.borrow_mut();
+        let v = o.get_mut(id).unwrap();
+        assert!(!has(v, t), "{t} attached twice at {id}");
+        v["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "type": t, "attributes": values }));
+    }
+    fn set(&self, id: &str, t: &str, values: Value) {
+        let mut o = self.objects.borrow_mut();
+        let v = o.get_mut(id).unwrap_or_else(|| panic!("no {id}"));
+        let p = v["parts"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|p| p["type"] == t);
+        let p = p.unwrap_or_else(|| panic!("{t} is not attached at {id}"));
+        for (k, x) in values.as_object().unwrap() {
+            p["attributes"][k] = x.clone();
+        }
+    }
+    fn link(&self, reference: &str, from: &str, to: &str) {
+        let (_, a, b) = REFS
+            .iter()
+            .find(|r| r.0 == reference)
+            .unwrap_or_else(|| panic!("no {reference}"));
+        let mut o = self.objects.borrow_mut();
+        for (id, end, other) in [(from, a, to), (to, b, from)] {
+            let v = o.get_mut(id).unwrap_or_else(|| panic!("no {id}"));
+            if v["references"][*end].is_null() {
+                v["references"][*end] = json!([]);
+            }
+            v["references"][*end]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(other));
+        }
+    }
+    fn all(&self, t: &str) -> Vec<String> {
+        self.objects
+            .borrow()
+            .iter()
+            .filter(|(_, v)| has(v, t))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+    fn only(&self, t: &str) -> String {
+        let all = self.all(t);
+        assert_eq!(all.len(), 1, "{t}: {all:?}");
+        all[0].clone()
+    }
+    fn view(&self, id: &str) -> Value {
+        self.objects.borrow()[id].clone()
+    }
+    fn attr(&self, id: &str, t: &str, k: &str) -> Value {
+        part(&self.view(id), t).unwrap_or_else(|| panic!("{t} is not attached at {id}"))[k].clone()
+    }
+    fn on(&self, day: &str) -> &World {
+        *self.today.borrow_mut() = day.into();
+        self
+    }
+    /// Payments booked through today, then the schedule.
+    fn morning(&self, day: &str) -> Value {
+        self.on(day);
+        self.run(dunning::confirm_payments, json!({}));
+        self.scheduled(dunning::remind)
+    }
+    fn run(&self, op: fn(&dyn Host, &Value) -> Result<Value, String>, p: Value) -> Value {
+        op(&As(self, false), &p).unwrap_or_else(|e| panic!("{e}"))
+    }
+    fn scheduled(&self, op: fn(&dyn Host, &Value) -> Result<Value, String>) -> Value {
+        op(&As(self, true), &json!({})).unwrap_or_else(|e| panic!("{e}"))
+    }
+    fn fails(&self, op: fn(&dyn Host, &Value) -> Result<Value, String>, p: Value) -> Value {
+        let before = self.objects.borrow().clone();
+        let e = op(&As(self, false), &p).expect_err("should be refused");
+        assert_eq!(
+            before,
+            *self.objects.borrow(),
+            "a refused operation wrote something"
+        );
+        serde_json::from_str(&e).unwrap()
+    }
+    /// A draft with one position per `(quantity, price, account)`.
+    fn draft(&self, lines: &[(&str, &str, &str)]) -> String {
+        let id = format!("d{}", self.counter.get());
+        self.counter.set(self.counter.get() + 1);
+        self.put(
+            &id,
+            INVOICE,
+            json!({ "kind": "invoice", "status": "draft", "serviceStart": "2027-01-01" }),
+        );
+        self.link("invoicing:Invoice.customer", &id, "erika");
+        for (i, (q, p, a)) in lines.iter().enumerate() {
+            let l = format!("{id}l{i}");
+            self.put(
+                &l,
+                LINE,
+                json!({ "position": i + 1, "description": "Work", "quantity": q, "unitPrice": p }),
+            );
+            self.link("invoicing:Line.invoice", &l, &id);
+            self.link("invoicing:Line.account", &l, a);
+        }
+        id
+    }
+    /// An issued and sent invoice of 100.00 without VAT; answers its open item.
+    fn sent(&self) -> String {
+        let d = self.draft(&[("1", "100", "rev0")]);
+        self.run(issue::issue, json!({ "id": d }));
+        let item = self.billing_of(&d);
+        self.run(billing::mark_sent, json!({ "id": item }));
+        item
+    }
+    fn billing_of(&self, invoice: &str) -> String {
+        first_end(&self.view(invoice), "billings").expect("no billing")
+    }
+    /// What `accounting` does when a payment is booked or taken back.
+    fn pay(&self, item: &str, open: &str) {
+        let was = self.attr(item, OPEN_ITEM, "status") == "cleared";
+        let now = open == "0.00";
+        self.set(
+            item,
+            OPEN_ITEM,
+            json!({ "openAmount": eur(open), "status": if now { "cleared" } else { "partial" } }),
+        );
+        let p = json!({ "phase": "after", "id": item });
+        match (was, now) {
+            (false, true) => drop(billing::item_settled(&As(self, false), &p).unwrap()),
+            (true, false) => drop(billing::item_opened(&As(self, false), &p).unwrap()),
+            _ => {}
+        }
+    }
+    fn state(&self, item: &str) -> Value {
+        self.run(dunning::dunning_state, json!({ "id": item }))
+    }
+    fn next(&self, item: &str) -> (String, i64) {
+        let v = self.view(item);
+        let n = part(&v, NEXT).expect("no next reminder");
+        (
+            n["remindOn"].as_str().unwrap().into(),
+            n["nextStage"].as_i64().unwrap(),
+        )
+    }
+    fn last_reminder(&self, item: &str) -> String {
+        self.view(item)["references"]["reminders"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .into()
+    }
+}
+
+impl Host for As<'_> {
+    fn get(&self, id: &str) -> Result<Value, String> {
+        let mut v = self
+            .0
+            .objects
+            .borrow()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| error("object.not_found", 404, id, "", json!({})))?;
+        // like the kernel: the module's account is not told the rooms of others
+        v.as_object_mut().unwrap().remove("room");
+        Ok(v)
+    }
+    fn ends(&self, id: &str, end: &str, offset: u32, limit: u32) -> Result<Vec<String>, String> {
+        let v = self.get(id)?;
+        let all = v["references"][end].as_array().cloned().unwrap_or_default();
+        Ok(all
+            .iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .map(|x| x.as_str().unwrap().into())
+            .collect())
+    }
+    fn order(&self, given: &Value) -> Result<Value, String> {
+        let w = self.0;
+        let ops = given.get("ops").unwrap_or(given);
+        for (id, v) in given["expectVersions"].as_object().into_iter().flatten() {
+            assert_eq!(w.view(id)["_version"], *v);
+        }
+        let mut names = Map::new();
+        let mut entries = vec![];
+        for op in ops.as_array().unwrap() {
+            let real = |k: &str| {
+                let s = op[k]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{k} missing in {op}"));
+                names
+                    .get(s)
+                    .and_then(Value::as_str)
+                    .unwrap_or(s)
+                    .to_string()
+            };
+            let writable =
+                |id: &str| assert_eq!(w.view(id)["frozen"], false, "{id} is frozen: {op}");
+            match op["op"].as_str().unwrap() {
+                "create" => {
+                    let (t, values) = op["types"].as_object().unwrap().iter().next().unwrap();
+                    match op["sameRoomsAs"].as_str() {
+                        Some(like) => {
+                            assert!(op["room"].is_null() && w.objects.borrow().contains_key(like))
+                        }
+                        None => assert_eq!(op["room"], "room-inv", "{op}"),
+                    }
+                    let name = op["ref"].as_str().unwrap();
+                    let id = format!("{name}-{}", w.counter.get());
+                    w.counter.set(w.counter.get() + 1);
+                    if let Some(n) = values.get("number") {
+                        let twice = w.all(t).iter().any(|o| w.attr(o, t, "number") == *n);
+                        assert!(!twice, "number {n} twice");
+                    }
+                    w.put(&id, t, values.clone());
+                    if t == ENTRY {
+                        entries.push(id.clone());
+                    }
+                    assert!(
+                        names.insert(name.into(), json!(id)).is_none(),
+                        "{name} twice"
+                    );
+                }
+                "update" => {
+                    let id = real("id");
+                    writable(&id);
+                    for (t, values) in op["types"].as_object().unwrap() {
+                        w.set(&id, t, values.clone());
+                    }
+                }
+                "attach" => w.attach(
+                    &real("id"),
+                    op["type"].as_str().unwrap(),
+                    op["values"].clone(),
+                ),
+                "detach" => {
+                    let mut o = w.objects.borrow_mut();
+                    let parts = o.get_mut(&real("id")).unwrap()["parts"]
+                        .as_array_mut()
+                        .unwrap();
+                    let n = parts.len();
+                    parts.retain(|p| p["type"] != op["type"]);
+                    assert_eq!(parts.len() + 1, n, "nothing to detach: {op}");
+                }
+                "link" => {
+                    writable(&real("from"));
+                    w.link(
+                        op["reference"].as_str().unwrap(),
+                        &real("from"),
+                        &real("to"),
+                    );
+                }
+                "freeze" => {
+                    w.objects.borrow_mut().get_mut(&real("id")).unwrap()["frozen"] = json!(true)
+                }
+                other => panic!("operation {other}"),
+            }
+        }
+        // `accounting`: a finalized entry balances and gets open items, which run the hook
+        for e in entries {
+            let v = w.view(&e);
+            let mut balance = 0;
+            for l in v["references"]["lines"].as_array().unwrap() {
+                let l = l.as_str().unwrap();
+                let lv = w.view(l);
+                let p = part(&lv, ENTRY_LINE).unwrap();
+                let (a, _) = money::parse_money(&p["amount"]).unwrap();
+                let debit = p["side"] == "debit";
+                balance += if debit { a } else { -a };
+                let account = first_end(&lv, "account").unwrap();
+                if debit && w.attr(&account, ACCOUNT, "openItems") == true {
+                    let item = format!("item-{e}");
+                    w.put(&item, OPEN_ITEM, json!({ "dueDate": w.attr(&e, ENTRY, "dueDate"), "amount": p["amount"], "openAmount": p["amount"], "status": "open" }));
+                    w.link("accounting:OpenItem.line", &item, l);
+                    if let Some(d) = first_end(&v, "debtor") {
+                        w.link("accounting:OpenItem.debtor", &item, &d);
+                    }
+                    billing::item_opened(self, &json!({ "phase": "after", "id": item }))?;
+                }
+            }
+            assert_eq!(balance, 0, "entry {e} does not balance");
+        }
+        Ok(Value::Object(names))
+    }
+    fn may(&self, _id: &str, art: &str) -> Result<bool, String> {
+        Ok(match art {
+            "freeze" => self.0.issuer.get(),
+            "create@invoicing:PaymentsMark" => self.0.clerk.get(),
+            other => panic!("may {other}"),
+        })
+    }
+    fn query(&self, t: &str, f: &Value) -> Result<Value, String> {
+        let w = self.0;
+        let today = w.today.borrow().clone();
+        let matches = |id: &String| {
+            let v = w.view(id);
+            let p = part(&v, t).unwrap();
+            if let Some(eq) = f["equals"].as_object() {
+                return eq.iter().all(|(k, x)| p.get(k) == Some(x));
+            }
+            match f["where"].as_str() {
+                None => true,
+                Some("checkedOn.empty() or checkedOn < today()") => p
+                    .get("checkedOn")
+                    .and_then(Value::as_str)
+                    .is_none_or(|c| c < today.as_str()),
+                Some("status = 'open'") => p["status"] == "open",
+                Some("remindOn <= today() and (checkedOn.empty() or checkedOn < today())") => {
+                    p["remindOn"].as_str().unwrap() <= today.as_str()
+                        && p.get("checkedOn")
+                            .and_then(Value::as_str)
+                            .is_none_or(|c| c < today.as_str())
+                }
+                Some(s) if s.starts_with("bookedThrough >= '") => {
+                    p["bookedThrough"].as_str().unwrap() >= &s[18..28]
+                }
+                Some(other) => panic!("filter {other}"),
+            }
+        };
+        let limit = f["limit"].as_u64().unwrap_or(100) as usize;
+        let ids: Vec<Value> = w
+            .all(t)
+            .iter()
+            .filter(|id| matches(id))
+            .take(limit)
+            .map(|id| json!({ "id": id }))
+            .collect();
+        Ok(if f["equals"].is_object() {
+            json!(ids)
+        } else {
+            json!({ "items": ids, "next": null })
+        })
+    }
+    fn rooms(&self) -> Result<Value, String> {
+        Ok(json!({ "invoicing": "room-inv" }))
+    }
+    fn me(&self) -> String {
+        if self.1 {
+            "system".into()
+        } else {
+            "erika".into()
+        }
+    }
+    fn today(&self) -> Result<String, String> {
+        Ok(self.0.today.borrow().clone())
+    }
+    fn system(&self) -> Result<Box<dyn Host + '_>, String> {
+        Ok(Box::new(As(self.0, true)))
+    }
+}
+
+#[test]
+fn days() {
+    assert_eq!(dates::add("2027-12-31", 1), "2028-01-01");
+    assert_eq!(dates::add("2028-03-01", -1), "2028-02-29");
+    assert_eq!(dates::add_months("2027-01-31", 1).unwrap(), "2027-02-28");
+    assert_eq!(dates::add_months("2027-11-30", 3).unwrap(), "2028-02-29");
+    for bad in ["2027-02-29", "2027-13-01", "2027-1-01", "", "2027-01-0é"] {
+        assert!(dates::parse(bad).is_none(), "{bad}");
+    }
+    let mut d = dates::parse("1999-12-25").unwrap();
+    for _ in 0..1500 {
+        assert_eq!(dates::parse(&dates::format(d)), Some(d));
+        d += 7;
+    }
+}
+
+#[test]
+fn an_invoice_is_numbered_booked_and_frozen_in_one_order() {
+    let w = World::new();
+    // 3 × 33.335 = 100.005 → 100.01; VAT once from the sum of the rate
+    let d = w.draft(&[
+        ("3", "33.335", "rev19"),
+        ("0.5", "80", "rev19"),
+        ("1", "20", "rev0"),
+    ]);
+    let out = w.run(issue::issue, json!({ "id": d }));
+    assert_eq!(out["number"], "R-2027-0001");
+    assert_eq!(out["total"], "186.61"); // 140.01 + 26.60 + 20.00
+    assert_eq!(out["dueDate"], "2027-01-24");
+    let v = w.view(&d);
+    assert_eq!(v["frozen"], true);
+    assert_eq!(
+        w.attr(&d, INVOICE, "buyerText"),
+        "Erika Muster\nAllee 2\n10117 Berlin\nDE"
+    );
+    assert_eq!(v["references"]["issuedBy"], json!(["erika"]));
+    let entry = first_end(&v, "entry").unwrap();
+    assert_eq!(w.attr(&entry, ENTRY, "documentNumber"), "R-2027-0001");
+    assert_eq!(
+        w.view(&entry)["references"]["lines"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    let item = w.billing_of(&d);
+    assert!(has(&w.view(&item), DISPATCHING));
+    assert!(
+        !has(&w.view(&item), NEXT),
+        "nothing is reminded before the invoice went out"
+    );
+    let e = w.draft(&[("1", "5", "rev0")]);
+    assert_eq!(
+        w.run(issue::issue, json!({ "id": e }))["number"],
+        "R-2027-0002"
+    );
+    assert_eq!(
+        w.fails(issue::issue, json!({ "id": e }))["error_id"],
+        "invoicing.already_issued"
+    );
+}
+
+#[test]
+fn numbers_start_anew_each_year() {
+    let w = World::new();
+    w.put(
+        "y28",
+        YEAR,
+        json!({ "status": "open", "startDate": "2028-01-01", "endDate": "2028-12-31" }),
+    );
+    let d = w.draft(&[("1", "5", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    let d = w.on("2028-01-02").draft(&[("1", "5", "rev0")]);
+    assert_eq!(
+        w.run(issue::issue, json!({ "id": d }))["number"],
+        "R-2028-0001"
+    );
+}
+
+#[test]
+fn what_is_missing_is_named_and_no_number_is_lost() {
+    let w = World::new();
+    let d = w.draft(&[]);
+    w.set("erika", DEBTOR, json!({ "street": "", "email": null }));
+    w.set("iss", ISSUER, json!({ "taxNumber": null }));
+    w.set("y27", YEAR, json!({ "status": "closed" }));
+    let e = w.fails(issue::issue, json!({ "id": d }));
+    assert_eq!(
+        e["params"]["missing"],
+        json!([
+            "customer.email",
+            "customer.street",
+            "fiscalYear",
+            "issuer.taxNumber",
+            "lines"
+        ])
+    );
+    assert!(w.all(COUNTER).is_empty());
+    // by letter no mail address is needed
+    w.attach("erika", CUSTOMER, json!({ "way": "letter" }));
+    let e = w.fails(issue::issue, json!({ "id": d }));
+    assert!(
+        !e["params"]["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("customer.email"))
+    );
+}
+
+#[test]
+fn positions_that_cannot_be_booked_are_refused() {
+    let w = World::new();
+    for lines in [
+        &[("1", "0", "rev0")][..],
+        &[("1", "-5", "rev0")],
+        &[("x", "5", "rev0")],
+        &[("1", "5", "recv")],
+        &[("1", "5", "fees")],
+    ] {
+        let d = w.draft(lines);
+        assert_eq!(
+            w.fails(issue::issue, json!({ "id": d }))["error_id"],
+            "invoicing.bad_line",
+            "{lines:?}"
+        );
+    }
+    // a deduction is fine as long as its account stays positive
+    let d = w.draft(&[("2", "50", "rev0"), ("1", "-10", "rev0")]);
+    assert_eq!(w.run(issue::issue, json!({ "id": d }))["total"], "90.00");
+}
+
+#[test]
+fn only_who_may_does() {
+    let w = World::new();
+    let item = w.sent();
+    let d = w.draft(&[("1", "5", "rev0")]);
+    w.issuer.set(false);
+    assert_eq!(
+        w.fails(issue::issue, json!({ "id": d }))["error_id"],
+        "invoicing.not_allowed"
+    );
+    w.clerk.set(false);
+    for (op, p) in [
+        (
+            billing::mark_returned as fn(&dyn Host, &Value) -> Result<Value, String>,
+            json!({ "id": item }),
+        ),
+        (
+            plan::agree,
+            json!({ "id": item, "count": 2, "first": "2027-02-01" }),
+        ),
+        (dunning::decide, json!({ "id": item, "answer": "outside" })),
+        (dunning::confirm_payments, json!({})),
+    ] {
+        assert_eq!(w.fails(op, p)["error_id"], "invoicing.not_allowed");
+    }
+}
+
+#[test]
+fn reminders_follow_the_stages_up_to_the_decision() {
+    let w = World::new();
+    let item = w.sent();
+    assert_eq!(w.next(&item), ("2027-02-07".into(), 1)); // due on 24 January plus 14 days
+    assert_eq!(w.morning("2027-02-06")["written"], 0);
+    assert_eq!(w.morning("2027-02-07")["written"], 1);
+    let first = w.last_reminder(&item);
+    assert_eq!(w.attr(&first, REMINDER, "number"), "M-2027-0001");
+    assert_eq!(w.all(ENTRY).len(), 1, "no booking without a fee");
+    // the letter still lies in the office: the stage is not written twice
+    for day in ["2027-02-07", "2027-02-08", "2027-03-30"] {
+        assert_eq!(w.morning(day)["written"], 0);
+    }
+    w.on("2027-02-10")
+        .run(billing::mark_sent, json!({ "id": first }));
+    assert!(!has(&w.view(&item), DISPATCHING));
+    assert_eq!(w.next(&item), ("2027-02-24".into(), 2)); // from the day it went out
+    assert_eq!(w.morning("2027-02-24")["written"], 1);
+    let second = w.last_reminder(&item);
+    w.run(billing::mark_sent, json!({ "id": second }));
+    w.morning("2027-03-10");
+    assert!(has(&w.view(&item), DECISION));
+    assert!(!has(&w.view(&item), NEXT));
+    assert_eq!(w.state(&item)["state"], "decision");
+    // once more
+    w.run(dunning::decide, json!({ "id": item, "answer": "remind" }));
+    let third = w.last_reminder(&item);
+    assert_eq!(w.attr(&third, REMINDER, "stage"), 2);
+    w.run(billing::mark_sent, json!({ "id": third }));
+    w.morning("2027-03-24");
+    w.run(
+        dunning::decide,
+        json!({ "id": item, "answer": "wait", "until": "2027-04-01", "note": "asked for time" }),
+    );
+    assert_eq!(w.morning("2027-03-30")["held"], 1);
+    w.morning("2027-04-02");
+    assert!(has(&w.view(&item), DECISION) && !has(&w.view(&item), BLOCK));
+    w.run(dunning::decide, json!({ "id": item, "answer": "outside" }));
+    w.morning("2027-06-01");
+    assert_eq!(w.state(&item)["state"], "outside");
+    w.run(billing::resume, json!({ "id": item }));
+    assert!(has(&w.view(&item), NEXT));
+}
+
+#[test]
+fn nothing_is_reminded_unless_payments_are_booked() {
+    let w = World::new();
+    let item = w.sent();
+    w.on("2027-02-05").run(dunning::confirm_payments, json!({}));
+    assert_eq!(
+        w.on("2027-02-09").scheduled(dunning::remind)["skipped"],
+        "paymentsNotBooked"
+    );
+    assert_eq!(w.state(&item)["why"], "paymentsNotBooked");
+    // recent, but not up to the day the reminder fell due
+    assert_eq!(w.on("2027-02-08").scheduled(dunning::remind)["held"], 1);
+    assert_eq!(w.attr(&item, NEXT, "heldBecause"), "paymentsNotBooked");
+    assert_eq!(w.morning("2027-02-09")["written"], 1);
+    let e = w.fails(dunning::confirm_payments, json!({ "date": "2027-02-10" }));
+    assert_eq!(e["error_id"], "invoicing.bad_date");
+    let mark = json!({ "phase": "before", "op": { "types": { PAYMENTS: { "bookedThrough": "2027-02-10" } } } });
+    assert_eq!(
+        w.fails(dunning::guard_mark, mark)["error_id"],
+        "invoicing.bad_date"
+    );
+}
+
+#[test]
+fn dunning_is_off_until_switched_on() {
+    let w = World::new();
+    let item = w.sent();
+    w.set(&w.only(CONFIG), CONFIG, json!({ "dunningActive": false }));
+    assert_eq!(w.morning("2027-03-01")["skipped"], "off");
+    assert_eq!(w.state(&item)["why"], "off");
+}
+
+#[test]
+fn a_fee_is_booked_as_a_claim_of_its_own_that_nobody_reminds() {
+    let w = World::new();
+    for s in w.all(STAGE) {
+        w.set(&s, STAGE, json!({ "fee": eur("5.00") }));
+    }
+    let item = w.sent();
+    assert_eq!(w.morning("2027-02-07")["written"], 1);
+    let r = w.last_reminder(&item);
+    let fee = first_end(&w.view(&r), "feeEntry").unwrap();
+    assert_eq!(w.attr(&fee, ENTRY, "documentNumber"), "M-2027-0001");
+    let fee_item = format!("item-{fee}");
+    assert!(!has(&w.view(&fee_item), BILLING));
+    w.pay(&fee_item, "0.00");
+    assert!(
+        !has(&w.view(&fee_item), SETTLE),
+        "foreign items are left alone"
+    );
+    // paid before it went out: taken back, the fee is to be reversed
+    w.pay(&item, "0.00");
+    assert!(has(&w.view(&item), SETTLE));
+    w.scheduled(dunning::settle);
+    assert_eq!(w.attr(&r, REMINDER, "withdrawnBecause"), "paid");
+    assert_eq!(w.attr(&r, REMINDER, "feeToReverse"), true);
+    for t in [SETTLE, DISPATCHING, NEXT] {
+        assert!(!has(&w.view(&item), t), "{t}");
+    }
+}
+
+#[test]
+fn without_an_account_for_fees_the_reminder_waits() {
+    let w = World::new();
+    for s in w.all(STAGE) {
+        w.set(&s, STAGE, json!({ "fee": eur("5.00") }));
+    }
+    w.set("y27", YEAR, json!({ "status": "open" }));
+    let item = w.sent();
+    w.set("y27", YEAR, json!({ "status": "closed" }));
+    assert_eq!(w.morning("2027-02-07")["held"], 1);
+    assert_eq!(w.attr(&item, NEXT, "heldBecause"), "setup");
+}
+
+#[test]
+fn a_paid_claim_comes_back_when_the_payment_is_returned() {
+    let w = World::new();
+    let item = w.sent();
+    w.pay(&item, "0.00");
+    assert!(!has(&w.view(&item), NEXT));
+    // back before the schedule tidied up
+    w.pay(&item, "100.00");
+    w.scheduled(dunning::settle);
+    assert!(!has(&w.view(&item), SETTLE));
+    assert_eq!(w.next(&item), ("2027-02-07".into(), 1));
+    w.pay(&item, "0.00");
+    w.scheduled(dunning::settle);
+    w.pay(&item, "100.00");
+    w.scheduled(dunning::settle);
+    assert_eq!(w.next(&item).1, 1);
+    // an unsent invoice still goes out when paid
+    let d = w.draft(&[("1", "10", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    let other = w.billing_of(&d);
+    w.pay(&other, "0.00");
+    w.scheduled(dunning::settle);
+    assert!(has(&w.view(&other), DISPATCHING));
+    w.run(billing::mark_sent, json!({ "id": other }));
+    assert!(!has(&w.view(&other), DISPATCHING));
+}
+
+#[test]
+fn a_block_holds_and_then_ends() {
+    let w = World::new();
+    let item = w.sent();
+    w.attach(
+        "erika",
+        BLOCK,
+        json!({ "blockReason": "ill", "blockedUntil": "2027-02-10" }),
+    );
+    w.attach(
+        &item,
+        BLOCK,
+        json!({ "blockReason": "objection", "blockedUntil": "2027-02-08" }),
+    );
+    assert_eq!(w.morning("2027-02-07")["held"], 1);
+    assert_eq!(w.state(&item)["state"], "blocked");
+    assert_eq!(w.morning("2027-02-10")["held"], 1);
+    assert_eq!(w.morning("2027-02-11")["written"], 1);
+    assert!(!has(&w.view(&item), BLOCK));
+}
+
+#[test]
+fn small_amounts_are_not_reminded() {
+    let w = World::new();
+    let item = w.sent();
+    w.pay(&item, "0.99");
+    assert_eq!(w.morning("2027-02-07")["held"], 1);
+    assert_eq!(w.attr(&item, NEXT, "heldBecause"), "smallAmount");
+    w.pay(&item, "1.00");
+    assert_eq!(w.morning("2027-02-08")["written"], 1);
+    assert_eq!(
+        w.attr(&w.last_reminder(&item), REMINDER, "openAmount"),
+        eur("1.00")
+    );
+}
+
+#[test]
+fn a_returned_invoice_stops_reminders_until_it_goes_out_again() {
+    let w = World::new();
+    let item = w.sent();
+    w.morning("2027-02-07");
+    let r = w.last_reminder(&item);
+    w.run(billing::mark_returned, json!({ "id": item }));
+    assert_eq!(w.attr(&r, REMINDER, "withdrawnBecause"), "invoiceReturned");
+    assert!(!has(&w.view(&item), NEXT) && has(&w.view(&item), DISPATCHING));
+    assert_eq!(
+        w.fails(billing::mark_sent, json!({ "id": r }))["error_id"],
+        "invoicing.wrong_state"
+    );
+    w.on("2027-02-20")
+        .run(billing::mark_sent, json!({ "id": item }));
+    assert_eq!(w.next(&item), ("2027-03-06".into(), 1)); // the days count from the new letter
+}
+
+#[test]
+fn a_reminder_taken_back_by_hand_is_due_again() {
+    let w = World::new();
+    let item = w.sent();
+    w.morning("2027-02-07");
+    let r = w.last_reminder(&item);
+    assert_eq!(
+        w.fails(billing::withdraw_reminder, json!({ "id": r }))["error_id"],
+        "invoicing.missing_parameter"
+    );
+    w.run(
+        billing::withdraw_reminder,
+        json!({ "id": r, "until": "2027-02-14" }),
+    );
+    assert_eq!(w.next(&item), ("2027-02-07".into(), 1));
+    assert_eq!(w.morning("2027-02-14")["held"], 1);
+    assert_eq!(w.morning("2027-02-15")["written"], 1);
+}
+
+#[test]
+fn after_a_missed_instalment_the_stages_keep_their_distance() {
+    let w = World::new();
+    let item = w.sent();
+    w.run(
+        plan::agree,
+        json!({ "id": item, "count": 1, "first": "2027-01-12" }),
+    );
+    assert_eq!(w.morning("2027-01-16")["written"], 1);
+    let r = w.last_reminder(&item);
+    w.run(billing::mark_sent, json!({ "id": r }));
+    assert_eq!(w.next(&item), ("2027-01-30".into(), 2));
+}
+
+#[test]
+fn an_invoice_sent_again_starts_the_days_anew() {
+    let w = World::new();
+    let item = w.sent();
+    w.morning("2027-02-07");
+    let r = w.last_reminder(&item);
+    w.run(billing::mark_sent, json!({ "id": r }));
+    w.on("2027-02-15")
+        .run(billing::mark_returned, json!({ "id": item }));
+    let e = w.fails(
+        billing::mark_sent,
+        json!({ "id": item, "date": "2027-01-09" }),
+    );
+    assert_eq!(e["error_id"], "invoicing.bad_date");
+    w.on("2027-02-20")
+        .run(billing::mark_sent, json!({ "id": item }));
+    assert_eq!(w.next(&item), ("2027-03-06".into(), 2));
+}
+
+#[test]
+fn an_item_that_cannot_be_read_does_not_stop_the_others() {
+    let w = World::new();
+    let (bad, good) = (w.sent(), w.sent());
+    w.set(&bad, OPEN_ITEM, json!({ "openAmount": "?" }));
+    let out = w.morning("2027-02-07");
+    assert_eq!((&out["written"], &out["held"]), (&json!(1), &json!(1)));
+    assert_eq!(w.attr(&bad, NEXT, "heldBecause"), "error");
+    for i in [&bad, &good] {
+        w.attach(i, SETTLE, json!({ "settledOn": "2027-02-07" }));
+    }
+    w.scheduled(dunning::settle);
+    assert!(has(&w.view(&bad), SETTLE) && !has(&w.view(&good), SETTLE));
+    assert_eq!(w.scheduled(dunning::settle)["settled"], 0);
+}
+
+#[test]
+fn only_the_module_runs_its_schedules() {
+    let w = World::new();
+    for op in [
+        dunning::remind as fn(&dyn Host, &Value) -> Result<Value, String>,
+        dunning::settle,
+    ] {
+        assert_eq!(w.fails(op, json!({}))["error_id"], "invoicing.not_allowed");
+    }
+}
+
+#[test]
+fn an_invoice_is_not_dated_ahead() {
+    let w = World::new();
+    let d = w.draft(&[("1", "5", "rev0")]);
+    w.set(&d, INVOICE, json!({ "date": "2027-01-11" }));
+    assert_eq!(
+        w.fails(issue::issue, json!({ "id": d }))["error_id"],
+        "invoicing.bad_date"
+    );
+}
+
+#[test]
+fn a_reminder_that_did_not_arrive_does_not_count() {
+    let w = World::new();
+    let item = w.sent();
+    w.morning("2027-02-07");
+    let r = w.last_reminder(&item);
+    w.run(billing::mark_sent, json!({ "id": r }));
+    w.run(billing::mark_returned, json!({ "id": r }));
+    assert!(!has(&w.view(&item), NEXT) && has(&w.view(&item), DISPATCHING));
+    w.on("2027-02-15")
+        .run(billing::mark_sent, json!({ "id": r }));
+    assert_eq!(w.next(&item), ("2027-03-01".into(), 2));
+}
+
+#[test]
+fn instalments_rest_dunning_until_one_is_missed() {
+    let w = World::new();
+    let item = w.sent();
+    w.morning("2027-02-07");
+    let r = w.last_reminder(&item);
+    let out = w.run(
+        plan::agree,
+        json!({ "id": item, "count": 3, "first": "2027-03-01" }),
+    );
+    let parts: Vec<&str> = out["instalments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["amount"].as_str().unwrap())
+        .collect();
+    assert_eq!(parts, ["33.33", "33.33", "33.34"]);
+    assert_eq!(w.attr(&r, REMINDER, "withdrawnBecause"), "instalments");
+    assert_eq!(w.morning("2027-03-01")["held"], 1);
+    w.pay(&item, "66.67");
+    assert_eq!(w.morning("2027-03-20")["held"], 1);
+    // due on 1 April, three days of grace
+    assert_eq!(w.morning("2027-04-04")["held"], 1);
+    assert_eq!(w.morning("2027-04-05")["written"], 1);
+    let p = w.only(PLAN);
+    assert_eq!(w.attr(&p, PLAN, "endReason"), "missed");
+    let again = w.last_reminder(&item);
+    assert_eq!(w.attr(&again, REMINDER, "openAmount"), eur("66.67"));
+    assert_eq!(w.attr(&again, REMINDER, "stage"), 1); // the first one never went out
+}
+
+#[test]
+fn a_missed_instalment_counts_before_the_first_reminder_was_due() {
+    let w = World::new();
+    let item = w.sent();
+    w.run(plan::agree, json!({ "id": item, "instalments": [{ "due": "2027-01-12", "amount": "50" }, { "due": "2027-06-01", "amount": "50.00" }] }));
+    assert_eq!(w.morning("2027-01-16")["written"], 1);
+}
+
+#[test]
+fn a_plan_paid_or_ended_by_hand() {
+    let w = World::new();
+    let item = w.sent();
+    w.run(
+        plan::agree,
+        json!({ "id": item, "count": 1, "first": "2027-02-20" }),
+    );
+    assert_eq!(
+        w.fails(
+            plan::agree,
+            json!({ "id": item, "count": 1, "first": "2027-02-20" })
+        )["error_id"],
+        "invoicing.wrong_state"
+    );
+    w.run(plan::end, json!({ "id": item }));
+    assert_eq!(w.next(&item), ("2027-02-07".into(), 1));
+    w.run(
+        plan::agree,
+        json!({ "id": item, "count": 1, "first": "2027-02-20" }),
+    );
+    w.pay(&item, "0.00");
+    w.scheduled(dunning::settle);
+    let reasons: Vec<Value> = w
+        .all(PLAN)
+        .iter()
+        .map(|p| w.attr(p, PLAN, "endReason"))
+        .collect();
+    assert!(reasons.contains(&json!("ended")) && reasons.contains(&json!("paid")));
+}
+
+#[test]
+fn bad_plans_are_refused() {
+    let w = World::new();
+    let item = w.sent();
+    for p in [
+        json!({ "count": 0, "first": "2027-02-01" }),
+        json!({ "count": 2, "first": "2027-01-01" }),
+        json!({ "count": 2, "first": "soon" }),
+        json!({ "instalments": [] }),
+        json!({ "instalments": [{ "due": "2027-02-01", "amount": "99.99" }] }),
+        json!({ "instalments": [{ "due": "2027-02-01", "amount": "50" }, { "due": "2027-02-01", "amount": "50" }] }),
+        json!({ "instalments": [{ "due": "2027-02-01", "amount": "150" }, { "due": "2027-02-02", "amount": "-50" }] }),
+    ] {
+        let mut q = p.clone();
+        q["id"] = json!(item);
+        assert_eq!(
+            w.fails(plan::agree, q)["error_id"],
+            "invoicing.bad_plan",
+            "{p}"
+        );
+    }
+    assert!(plan::monthly(5 * CENT, 6, "2027-01-01").is_none());
+}
+
+#[test]
+fn an_older_claim_is_taken_over() {
+    let w = World::new();
+    w.put("old", OPEN_ITEM, json!({ "dueDate": "2026-11-01", "amount": eur("80.00"), "openAmount": eur("80.00"), "status": "open" }));
+    w.link("accounting:OpenItem.debtor", "old", "erika");
+    assert_eq!(
+        w.fails(
+            plan::agree,
+            json!({ "id": "old", "count": 2, "first": "2027-02-01" })
+        )["error_id"],
+        "invoicing.not_billed"
+    );
+    assert_eq!(w.state("old")["state"], "notBilled");
+    w.run(
+        billing::take_over,
+        json!({ "id": "old", "number": "2026/17", "sentOn": "2027-01-05", "stage": 1 }),
+    );
+    assert_eq!(w.next("old"), ("2027-01-19".into(), 2));
+    assert_eq!(w.state("old")["number"], "2026/17");
+    assert_eq!(
+        w.fails(
+            billing::take_over,
+            json!({ "id": "old", "number": "x", "sentOn": "2027-01-05" })
+        )["error_id"],
+        "invoicing.wrong_state"
+    );
+}
+
+#[test]
+fn a_customer_group_sets_its_own_days_and_levels_need_no_gaps_closed() {
+    let w = World::new();
+    w.put("firms", GROUP, json!({ "name": "Firms", "paymentDays": 30, "way": "letter", "decideAfterDays": 7, "instalmentGraceDays": 5 }));
+    w.put(
+        "s",
+        STAGE,
+        json!({ "level": 5, "afterDays": 3, "fee": eur("0.00") }),
+    );
+    w.link("invoicing:Stage.stageGroup", "s", "firms");
+    w.attach("erika", CUSTOMER, json!({}));
+    w.link("invoicing:Customer.customerGroup", "erika", "firms");
+    let item = w.sent();
+    assert_eq!(w.next(&item), ("2027-02-12".into(), 1));
+    w.morning("2027-02-12");
+    let r = w.last_reminder(&item);
+    w.run(billing::mark_sent, json!({ "id": r }));
+    assert_eq!(w.next(&item), ("2027-02-19".into(), 2));
+}
+
+#[test]
+fn a_run_takes_a_portion() {
+    let w = World::new();
+    for _ in 0..25 {
+        w.sent();
+    }
+    assert_eq!(w.morning("2027-02-07")["written"], 20);
+    assert_eq!(w.scheduled(dunning::remind)["written"], 5);
+    assert_eq!(w.scheduled(dunning::remind)["written"], 0);
+}
+
+#[test]
+fn what_the_module_writes_is_its_own() {
+    let w = World::new();
+    let hook = |on: &str, values: Value| json!({ "phase": "before", "on": on, "id": "x", "op": { "types": { INVOICE: values } } });
+    for (on, v) in [
+        ("create", json!({ "status": "issued" })),
+        (
+            "create",
+            json!({ "status": "draft", "kind": "cancellation" }),
+        ),
+        ("update", json!({ "number": "R-1" })),
+        ("update", json!({ "total": eur("1.00") })),
+        ("freeze", json!({})),
+        ("link", json!({})),
+    ] {
+        assert_eq!(
+            w.fails(issue::guard_invoice, hook(on, v))["error_id"],
+            "invoicing.module_only"
+        );
+        assert!(issue::guard_invoice(&As(&w, true), &hook(on, json!({ "number": "R-1" }))).is_ok());
+    }
+    w.run(
+        issue::guard_invoice,
+        hook(
+            "update",
+            json!({ "subject": "x", "number": null, "date": "2027-01-01" }),
+        ),
+    );
+    let d = w.draft(&[("1", "5", "rev0")]);
+    let delete = json!({ "phase": "before", "on": "delete", "id": d });
+    w.run(issue::guard_invoice, delete.clone());
+    w.run(issue::issue, json!({ "id": d }));
+    assert_eq!(
+        w.fails(issue::guard_invoice, delete)["error_id"],
+        "invoicing.not_deletable"
+    );
+    assert_eq!(
+        w.fails(billing::item_opened, json!({ "id": "x" }))["error_id"],
+        "invoicing.hook_only"
+    );
+}
+
+#[test]
+fn a_copy_is_a_fresh_draft() {
+    let w = World::new();
+    let d = w.draft(&[("2", "5", "rev0"), ("1", "7", "rev19")]);
+    w.set(&d, INVOICE, json!({ "subject": "Work" }));
+    w.run(issue::issue, json!({ "id": d }));
+    let c = w.run(issue::copy_as_draft, json!({ "id": d }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let v = w.view(&c);
+    let p = part(&v, INVOICE).unwrap();
+    assert_eq!(
+        (&p["status"], &p["subject"]),
+        (&json!("draft"), &json!("Work"))
+    );
+    assert!(!p.contains_key("number") && !p.contains_key("total") && !p.contains_key("date"));
+    assert_eq!(
+        w.run(issue::issue, json!({ "id": c }))["number"],
+        "R-2027-0002"
+    );
+}
+
+#[test]
+fn setup_leaves_alone_what_exists() {
+    let w = World::new();
+    setup::setup(&As(&w, true), &json!({ "on": "upgrade" })).unwrap();
+    assert_eq!(
+        (w.all(CONFIG).len(), w.all(GROUP).len(), w.all(STAGE).len()),
+        (1, 1, 2)
+    );
+}
+
+#[test]
+fn products_are_rounded_once() {
+    let d = |s| parse_decimal(s).unwrap();
+    assert_eq!(money::times(d("3"), d("33.335")), Some(d("100.01")));
+    assert_eq!(money::times(d("-1"), d("0.005")), Some(d("-0.01")));
+    assert_eq!(
+        money::times(d("99999999999999999999"), d("99999999999999999999")),
+        None
+    );
+}
+
+#[test]
+fn end_prices_are_paid_to_the_cent() {
+    let w = World::new();
+    w.put(
+        "rev19b",
+        ACCOUNT,
+        json!({ "number": "8401", "kind": "revenue", "vatCategory": "S", "vatRate": "19" }),
+    );
+    let gross = |lines: &[(&str, &str, &str)]| {
+        let d = w.draft(lines);
+        for l in w.view(&d)["references"]["lines"].as_array().unwrap() {
+            w.set(
+                l.as_str().unwrap(),
+                LINE,
+                json!({ "priceIncludesTax": true }),
+            );
+        }
+        d
+    };
+    let d = gross(&[("1", "15", "rev19")]);
+    assert_eq!(w.run(issue::issue, json!({ "id": d }))["total"], "15.00");
+    assert_eq!(
+        (w.attr(&d, INVOICE, "net"), w.attr(&d, INVOICE, "tax")),
+        (eur("12.61"), eur("2.39"))
+    );
+    // many small prices over two accounts: the sum stays, the entry balances
+    let d = gross(&[
+        ("7", "0.99", "rev19"),
+        ("3", "0.05", "rev19b"),
+        ("1", "15", "rev0"),
+    ]);
+    assert_eq!(w.run(issue::issue, json!({ "id": d }))["total"], "22.08");
+    // a net and an end price at the same rate
+    let d = gross(&[("1", "15", "rev19"), ("1", "120", "rev19")]);
+    w.set(
+        &format!("{d}l1"),
+        LINE,
+        json!({ "priceIncludesTax": false }),
+    );
+    assert_eq!(w.run(issue::issue, json!({ "id": d }))["total"], "157.80"); // 15.00 + 142.80
+    for cents in 1..400i128 {
+        let g = cents * CENT;
+        let tax = money::vat_within(g, parse_decimal("19").unwrap()).unwrap();
+        assert!(tax >= 0 && tax < g);
+    }
+}

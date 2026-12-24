@@ -1,0 +1,73 @@
+import { aspect } from "@i3cm/lib";
+
+const invoiceNode = {
+  attributes: { number: "number", date: "date", dueDate: "dueDate", subject: "subject", status: "status", total: "total" },
+  tabs: { lines: { path: "lines", columns: { position: "position", description: "description", quantity: "quantity", unit: "unit", unitPrice: "unitPrice", priceIncludesTax: "priceIncludesTax" } } },
+};
+const invoiceIcons = { "invoicing:Invoice": "invoice.svg", "invoicing:Line": "line.svg" };
+
+/** Drafts not issued yet. */
+export const drafts = aspect("drafts", {
+  entry: { type: "invoicing:Invoice", where: "@draft" },
+  icons: invoiceIcons,
+  nodes: { "invoicing:Invoice": invoiceNode },
+});
+
+/** Issued invoices, by month. */
+export const invoices = aspect("invoices", {
+  entry: { type: "invoicing:Invoice", groupBy: ["date.toString().substring(0, 7)"], where: "@issued" },
+  icons: invoiceIcons,
+  nodes: { "invoicing:Invoice": invoiceNode },
+});
+
+const reminderNode = {
+  attributes: { number: "number", stage: "stage", openAmount: "openAmount", fee: "fee", createdOn: "createdOn", sentOn: "sentOn", withdrawnBecause: "withdrawnBecause" },
+};
+
+/** Reminders that have to go out. */
+export const toSend = aspect("toSend", {
+  entry: { type: "invoicing:Reminder", where: "@toSend" },
+  icons: { "invoicing:Reminder": "reminder.svg" },
+  nodes: { "invoicing:Reminder": reminderNode },
+});
+
+/** All reminders, by month. */
+export const reminders = aspect("reminders", {
+  entry: { type: "invoicing:Reminder", groupBy: ["createdOn.toString().substring(0, 7)"] },
+  icons: { "invoicing:Reminder": "reminder.svg" },
+  nodes: { "invoicing:Reminder": reminderNode },
+});
+
+/** What the schedule reminds next, by day. */
+export const upcoming = aspect("upcoming", {
+  entry: { type: "invoicing:NextReminder", groupBy: ["remindOn"] },
+  icons: { "invoicing:NextReminder": "reminder.svg" },
+  nodes: { "invoicing:NextReminder": { attributes: { remindOn: "remindOn", nextStage: "nextStage", heldBecause: "heldBecause" } } },
+});
+
+/** Claims where somebody has to decide. */
+export const decisions = aspect("decisions", {
+  entry: { type: "invoicing:DecisionDue" },
+  icons: { "invoicing:DecisionDue": "decision.svg" },
+  nodes: { "invoicing:DecisionDue": { attributes: { decisionSince: "decisionSince" } } },
+});
+
+/** Instalment plans still running. */
+export const plans = aspect("plans", {
+  entry: { type: "invoicing:InstalmentPlan", where: "@running" },
+  icons: { "invoicing:InstalmentPlan": "plan.svg", "invoicing:Instalment": "plan.svg" },
+  nodes: { "invoicing:InstalmentPlan": {
+    attributes: { agreedOn: "agreedOn", agreedAmount: "agreedAmount" },
+    tabs: { instalments: { path: "instalments", columns: { due: "due", amount: "amount" } } },
+  } },
+});
+
+/** Customer groups with their reminder stages. */
+export const groups = aspect("groups", {
+  entry: { type: "invoicing:CustomerGroup" },
+  icons: { "invoicing:CustomerGroup": "group.svg", "invoicing:Stage": "stage.svg" },
+  nodes: { "invoicing:CustomerGroup": {
+    attributes: { name: "name", paymentDays: "paymentDays", way: "way", decideAfterDays: "decideAfterDays", instalmentGraceDays: "instalmentGraceDays" },
+    tabs: { stages: { path: "stages", columns: { level: "level", afterDays: "afterDays", fee: "fee" } } },
+  } },
+});

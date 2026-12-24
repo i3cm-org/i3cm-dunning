@@ -1,0 +1,59 @@
+# Operations of the invoicing module
+
+Call them with `POST /v1/modules/invoicing/ops/<name>` and a JSON object. Days are `YYYY-MM-DD` in
+the tenant's time zone.
+
+| Operation | Parameters | Profile | What it does |
+|---|---|---|---|
+| `issue` | `id` of a draft | `issuer` | numbers, books and freezes the invoice |
+| `copyAsDraft` | `id` of an invoice | `author` | a new draft with the same customer, texts and positions |
+| `markSent` | `id`, `date`? | `clerk` | the letter went out: an open item stands for its invoice, or a reminder |
+| `markReturned` | `id`, `date`? | `clerk` | the letter did not arrive; it has to go out again |
+| `withdrawReminder` | `id` of a reminder, `until`, `note`? | `clerk` | takes back a reminder that has not gone out and blocks the claim through `until`; then the stage is due again |
+| `takeOver` | `id` of an open item, `sentOn`, `number` or `invoice`, `stage`? | `clerk` | looks after a claim from before |
+| `agreeInstalments` | `id`, and `count` with `first`, or `instalments: [{due, amount}]` | `clerk` | instalments that add up to the open amount |
+| `endInstalments` | `id` of the open item | `clerk` | ends the plan; dunning goes on where it stood |
+| `decide` | `id`, `answer`: `remind`, `wait` (`until`, `note`) or `outside` (`note`?) | `clerk` | how to go on after the last stage |
+| `resume` | `id` | `clerk` | back from `outside` |
+| `confirmPayments` | `date`? | `clerk` | all payments up to that day are booked |
+| `dunningState` | `id` of an open item | reads the item | where a claim stands, what comes next, and why it is not reminded now |
+
+A block is set by attaching `invoicing:DunningBlock` (`blockReason`, `blockedUntil`) to an open item
+or a person.
+
+`issue` refuses invoice dates in the future. When two invoices are issued at the same moment, the kernel
+may refuse one of them with `integrity.not_unique`: call it again, no number is lost.
+
+`dunningState` names the customer only to callers who may read the person.
+
+## Rounding
+
+1. Each position, quantity times price, is rounded to cents, half away from zero.
+2. Net prices: VAT once per rate on their sum.
+3. End prices (`priceIncludesTax`): VAT once per rate out of their sum; the net is the rest. The
+   customer pays exactly the end prices.
+4. When both kinds share a rate, each is worked out on its own and then added.
+
+`accounting:invoiceData` (0.6.0) works VAT out from the net and refuses invoices with end prices
+where that differs by a cent. Booking them works.
+
+## When a claim is reminded
+
+Two schedules work through portions of 8 open items. `remind` (every five minutes) takes those
+whose day has come and that were not looked at today; `settle` (every two minutes) tidies up what
+was paid.
+
+The first stage counts from the due date, at the earliest from the day the invoice went out. Each
+further one counts from the day the reminder before went out. While a letter has not gone out,
+nothing further is written. `NextReminder.heldBecause` says why a claim was passed over:
+
+| Value | Meaning |
+|---|---|
+| `blocked` | a block at the claim or the person |
+| `instalments` | the plan is being kept |
+| `smallAmount` | less is open than `smallestAmount` (1.00 unless set) |
+| `paymentsNotBooked` | payments are not confirmed up to the day it fell due |
+| `setup` | the fee cannot be booked: an account or an open fiscal year is missing, or the fee has another currency |
+| `error` | the open item or something it needs cannot be read |
+
+A portion is one order: if the kernel refuses one item, the portion is rolled back and tried again.

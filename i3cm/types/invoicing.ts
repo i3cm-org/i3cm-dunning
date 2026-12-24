@@ -1,0 +1,229 @@
+import { ns, defaultView, partOf, indexed, searchable, unique, requires, iconWeight, Ref, Enum, LocalDate, Money, Int, Decimal, Text } from "@i3cm/lib";
+import { Carrier, ModuleConfig, Person } from "@i3cm/base";
+import { Account, Debtor, JournalEntry, OpenItem } from "@i3cm/accounting";
+
+/**
+ * An invoice with its positions. A draft is changed freely; the operation `issue` gives it its
+ * number, books it in `accounting` and freezes it. The number, the amounts and the booking are
+ * written only by the module.
+ */
+@ns("invoicing") @defaultView({ icon: "invoice.svg", views: ["invoicing:invoices"] }) @iconWeight(60)
+export class Invoice {
+  @indexed kind!: Enum<"invoice" | "cancellation">;
+  @indexed status!: Enum<"draft" | "issued">;
+  /** Given on issue; also the document number of the journal entry. */
+  @unique @indexed @searchable number?: string;
+  /** Invoice date; the day of issue if empty. */
+  @indexed date?: LocalDate;
+  /** Due date; from the payment period of the customer group if empty. */
+  @indexed dueDate?: LocalDate;
+  serviceStart?: LocalDate;
+  serviceEnd?: LocalDate;
+  /** The customer's order number or reference. */
+  @searchable orderReference?: string;
+  @searchable subject?: string;
+  intro?: Text<"MD">;
+  closing?: Text<"MD">;
+  /** ISO 4217 code; EUR if empty. */
+  currency?: string;
+  /** Name and address of the customer as they were on issue. */
+  buyerText?: string;
+  net?: Money;
+  tax?: Money;
+  total?: Money;
+  customer!: Ref<Debtor, "invoices">;
+  entry?: Ref<JournalEntry, "invoice", "0..1">;
+  /** Who issued it; the booking itself is made by the module's account. */
+  issuedBy?: Ref<Carrier, "issuedInvoices">;
+  /** For a cancellation: the invoice it takes back. */
+  reverses?: Ref<Invoice, "reversedBy", "0..1">;
+}
+
+/** One position of an invoice. The VAT rate is the one of the revenue account. */
+@ns("invoicing") @defaultView({ icon: "line.svg" }) @iconWeight(50)
+export class Line {
+  @partOf invoice!: Ref<Invoice, "lines">;
+  position!: Int;
+  description!: string;
+  quantity!: Decimal<18, 6>;
+  unit?: string;
+  /** Price of one unit: net, or an end price with VAT if `priceIncludesTax`. */
+  unitPrice!: Decimal<18, 6>;
+  priceIncludesTax?: boolean;
+  account!: Ref<Account, "invoiceLines">;
+}
+
+/**
+ * The billing of an open item: which invoice it comes from and when that went out. Attached by the
+ * module when the item of an issued invoice is made, or when a clerk takes an older claim over.
+ */
+@ns("invoicing") @requires(OpenItem) @defaultView({ icon: "billing.svg" }) @iconWeight(20)
+export class Billing {
+  /** The day the invoice went out; empty while it has not, or when it did not arrive. */
+  @indexed sentOn?: LocalDate;
+  /** For a claim taken over: the reminder stage already reached. */
+  startStage?: Int;
+  /** For a claim from before this module: its invoice number. */
+  externalNumber?: string;
+  /** The day it became known that the invoice did not arrive. */
+  invoiceReturnedOn?: LocalDate;
+  billedInvoice?: Ref<Invoice, "billings", "0..1">;
+}
+
+/** Work mark: the next step of dunning for an open item. A stage beyond the last one of the
+ *  customer group stands for the decision how to go on. */
+@ns("invoicing") @requires(OpenItem) @iconWeight(5)
+export class NextReminder {
+  @indexed remindOn!: LocalDate;
+  nextStage!: Int;
+  /** The day the schedule last looked at it. */
+  @indexed checkedOn?: LocalDate;
+  /** Why it was not reminded then. */
+  @indexed heldBecause?: Enum<"smallAmount" | "blocked" | "instalments" | "paymentsNotBooked" | "setup" | "error">;
+}
+
+/** Work mark: a letter for this open item has not gone out yet. */
+@ns("invoicing") @requires(OpenItem) @iconWeight(5)
+export class Dispatching {
+  @indexed dispatchingSince!: LocalDate;
+}
+
+/** Work mark: the open item was settled or is open again; the schedule `settle` brings its
+ *  dunning in line. */
+@ns("invoicing") @requires(OpenItem) @iconWeight(5)
+export class Settle {
+  @indexed settledOn!: LocalDate;
+  /** The day the schedule could not read the item. */
+  @indexed checkedOn?: LocalDate;
+}
+
+/** The last reminder brought nothing: somebody has to decide how to go on. */
+@ns("invoicing") @requires(OpenItem) @defaultView({ icon: "decision.svg", views: ["invoicing:decisions"] }) @iconWeight(15)
+export class DecisionDue {
+  @indexed decisionSince!: LocalDate;
+}
+
+/** The claim is pursued outside this module; dunning rests. */
+@ns("invoicing") @requires(OpenItem) @iconWeight(5)
+export class Outside {
+  @indexed outsideSince!: LocalDate;
+  outsideNote?: string;
+}
+
+/** No reminders until a day: for one open item, or for everything of a person. */
+@ns("invoicing") @requires(OpenItem, Person) @defaultView({ icon: "block.svg" }) @iconWeight(12)
+export class DunningBlock {
+  blockReason!: string;
+  /** The last day of the block. */
+  @indexed blockedUntil!: LocalDate;
+}
+
+/** How a debtor is invoiced. */
+@ns("invoicing") @requires(Debtor) @iconWeight(5)
+export class Customer {
+  /** The way letters go; the one of the group if empty. */
+  way?: Enum<"mail" | "letter">;
+  /** Buys as a business, not as a consumer. */
+  business?: boolean;
+  customerGroup?: Ref<CustomerGroup, "customers">;
+}
+
+/** One reminder for one open item. Written only by the module. */
+@ns("invoicing") @defaultView({ icon: "reminder.svg", views: ["invoicing:reminders"] }) @iconWeight(60)
+export class Reminder {
+  @unique @indexed @searchable number!: string;
+  @indexed stage!: Int;
+  /** What was open when the reminder was written. */
+  openAmount!: Money;
+  fee!: Money;
+  @indexed createdOn!: LocalDate;
+  @indexed sentOn?: LocalDate;
+  /** Taken back before it went out. */
+  @indexed withdrawnBecause?: Enum<"paid" | "instalments" | "invoiceReturned" | "byHand">;
+  returnedOn?: LocalDate;
+  /** The fee is booked but no longer claimed; its booking is still to be reversed in `accounting`. */
+  @indexed feeToReverse?: boolean;
+  item!: Ref<OpenItem, "reminders">;
+  feeEntry?: Ref<JournalEntry, "reminderFee", "0..1">;
+}
+
+/** An agreement to pay an open item in instalments. The item stays one claim in `accounting`. */
+@ns("invoicing") @defaultView({ icon: "plan.svg", views: ["invoicing:plans"] }) @iconWeight(55)
+export class InstalmentPlan {
+  @indexed agreedOn!: LocalDate;
+  /** What was open when the plan was agreed; the instalments add up to it. */
+  agreedAmount!: Money;
+  @indexed endedOn?: LocalDate;
+  endReason?: Enum<"paid" | "missed" | "ended">;
+  planItem!: Ref<OpenItem, "instalmentPlans">;
+}
+
+/** One instalment: a day and an amount. */
+@ns("invoicing") @defaultView({ icon: "plan.svg" }) @iconWeight(50)
+export class Instalment {
+  @partOf plan!: Ref<InstalmentPlan, "instalments">;
+  @indexed due!: LocalDate;
+  amount!: Money;
+}
+
+/** Payment period, way of sending and reminder stages of a group of customers. */
+@ns("invoicing") @defaultView({ icon: "group.svg", views: ["invoicing:groups"] }) @iconWeight(50)
+export class CustomerGroup {
+  @indexed @searchable name!: string;
+  paymentDays!: Int;
+  way!: Enum<"mail" | "letter">;
+  /** Days after the last reminder until somebody has to decide. */
+  decideAfterDays!: Int;
+  /** Days an instalment may be late before the plan ends. */
+  instalmentGraceDays!: Int;
+}
+
+/**
+ * A reminder stage: after so many days, at this fee. The first stage counts from the due date (at
+ * the earliest from the day the invoice went out), each further one from the reminder before. The
+ * fee is a preliminary setting. In Germany a flat fee towards consumers may not hold.
+ */
+@ns("invoicing") @defaultView({ icon: "stage.svg" }) @iconWeight(50)
+export class Stage {
+  @partOf stageGroup!: Ref<CustomerGroup, "stages">;
+  level!: Int;
+  afterDays!: Int;
+  fee!: Money;
+}
+
+/** The last number given in a series and year. Written only by the module. */
+@ns("invoicing") @iconWeight(5)
+export class Counter {
+  @unique @indexed series!: string;
+  last!: Int;
+}
+
+/** The account VAT of a rate is booked on. */
+@ns("invoicing") @defaultView({ icon: "stage.svg" }) @iconWeight(50)
+export class TaxAccount {
+  @unique @indexed rate!: Decimal<5, 2>;
+  taxBookedOn!: Ref<Account, "taxRates">;
+}
+
+/** Somebody confirms that all payments up to a day are booked. Reminders are written only while the
+ *  latest confirmation is recent. */
+@ns("invoicing") @defaultView({ icon: "billing.svg" }) @iconWeight(50)
+export class PaymentsMark {
+  @indexed bookedThrough!: LocalDate;
+}
+
+/** The module's configuration. Who issues the invoices is `accounting:Issuer`. */
+@ns("invoicing") @iconWeight(50)
+export class Config extends ModuleConfig {
+  /** Reminders are written only when this is on. */
+  dunningActive?: boolean;
+  /** Prefix of invoice numbers, `R` if empty: `R-2027-0001`. */
+  invoicePrefix?: string;
+  /** Prefix of reminder numbers, `M` if empty. */
+  reminderPrefix?: string;
+  /** Below this open amount no reminder is written. */
+  smallestAmount?: Money;
+  defaultGroup?: Ref<CustomerGroup, "defaultOf">;
+  receivables?: Ref<Account, "receivablesOf">;
+  feeAccount?: Ref<Account, "feesOf">;
+}

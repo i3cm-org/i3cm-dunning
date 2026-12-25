@@ -1175,6 +1175,24 @@ fn a_run_takes_a_portion() {
 }
 
 #[test]
+fn a_run_stops_when_its_time_is_up_and_the_next_one_goes_on() {
+    let w = World::new();
+    for _ in 0..3 {
+        w.sent();
+    }
+    assert_eq!(w.morning("2027-02-07")["written"], 3);
+    w.on("2027-03-01").run(dunning::confirm_payments, json!({}));
+    for v in w.all(REMINDER) {
+        w.run(billing::mark_sent, json!({ "id": v, "date": "2027-02-07" }));
+    }
+    let short = |host: &dyn Host, _: &Value| dunning::remind_within(host, Default::default());
+    let written: Vec<_> = (0..4)
+        .map(|_| w.scheduled(short)["written"].clone())
+        .collect();
+    assert_eq!(written, [1, 1, 1, 0].map(|n| json!(n)));
+}
+
+#[test]
 fn what_the_module_writes_is_its_own() {
     let w = World::new();
     let hook = |on: &str, values: Value| json!({ "phase": "before", "on": on, "id": "x", "op": { "types": { INVOICE: values } } });

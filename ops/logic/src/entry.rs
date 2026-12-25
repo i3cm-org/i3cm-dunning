@@ -45,8 +45,10 @@ fn given(params: &Value) -> Result<Vec<(Option<String>, Map<String, Value>, Stri
         };
         let number = |k: &str| {
             parse_value(&l[k])
+                .ok()
+                .filter(|v| v % 1_000_000 == 0) // six decimals are stored
                 .map(format_decimal)
-                .map_err(|_| bad_line(pos, &format!("no valid {k}")))
+                .ok_or_else(|| bad_line(pos, &format!("no valid {k}")))
         };
         let account = word("account").ok_or_else(|| bad_line(pos, "no account"))?;
         let mut v = Map::new();
@@ -109,6 +111,20 @@ pub fn write_draft(host: &dyn Host, params: &Value) -> Result<Value, String> {
         "closing",
     ] {
         let Some(v) = params.get(k) else { continue };
+        // a text may also come as `{"format", "content"}`
+        if v.is_object() && (k == "intro" || k == "closing") {
+            values.insert(k.into(), v.clone());
+            continue;
+        }
+        if !v.is_string() && !v.is_null() {
+            return Err(error(
+                "invoicing.bad_text",
+                422,
+                &format!("`{k}` is no text"),
+                "Give it as text; an empty text clears it.",
+                json!({ "parameter": k }),
+            ));
+        }
         let word = v.as_str().map(str::trim).filter(|s| !s.is_empty());
         if let Some(d) = word.filter(|_| k.starts_with("service") || k.ends_with("ate"))
             && dates::parse(d).is_none()
@@ -129,7 +145,7 @@ pub fn write_draft(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let mut expect = Map::new();
     let invoice = match params["id"].as_str().filter(|s| !s.is_empty()) {
         None => {
-            let name = "draft".to_string();
+            let name = local("draft", "new");
             values.retain(|_, v| !v.is_null());
             values.insert("kind".into(), json!("invoice"));
             values.insert("status".into(), json!("draft"));

@@ -16,7 +16,8 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 /**
  * `<invoicing-editor>`: an invoice with its positions. On the page `entry` it writes a new draft, at a
  * draft it changes that one. The server adds up while somebody types; saving is one order.
- * Issuing is offered here and only without unsaved changes, so what is issued is what was seen.
+ * Issuing is offered here, without unsaved changes and for the version read, so what is issued is what
+ * was seen.
  */
 export class EditorElement extends I3cmElement {
   private loaded: string | null | undefined;
@@ -28,6 +29,9 @@ export class EditorElement extends I3cmElement {
   private dirty = false;
   private busy = false;
   private seq = 0;
+  private currency = "EUR";
+  private truncated = false;
+  private form = el("fieldset", { style: "border: 0; margin: 0; padding: 0; min-width: 0" });
   private timer: ReturnType<typeof setTimeout> | undefined;
   private key = "";
   private body = el("tbody");
@@ -67,17 +71,20 @@ export class EditorElement extends I3cmElement {
         fetchAll<Summary>(this.api, "/v1/types/accounting:Debtor/objects", { pageSize: 1000, maxPages: 10 }),
         fetchAll<Summary>(this.api, "/v1/types/accounting:Account/objects?attr=kind&eq=revenue", { pageSize: 1000, maxPages: 2 }),
       ]);
+      this.truncated = debtors.truncated;
       this.customers = new Map();
       for (const v of await loadBatches<View>(this.api, debtors.items.map((d) => d.id))) {
-        let label = customerLabel(of(v, "accounting:Debtor"), of(v, "base:Person"), of(v, "base:Company")) || v.id;
-        if (this.customers.has(label)) label += ` ${v.id.slice(0, 8)}`;
-        this.customers.set(label, v.id);
+        this.addCustomer(v);
       }
       this.accounts = (await loadBatches<View>(this.api, revenue.items.map((r) => r.id)))
         .map((v) => ({ id: v.id, a: of(v, "accounting:Account") }))
         .filter(({ a }) => a.active !== false && str(a.vatCategory) !== "")
         .map(({ id, a }) => ({ id, label: `${str(a.number)} ${str(a.name)}${a.vatRate ? ` (${shown(a.vatRate, this.lang)} %)` : ""}` }))
         .sort((x, y) => x.label.localeCompare(y.label));
+      if (this.accounts.length === 0) {
+        // readers have no account to choose from either, and nothing to edit
+        return this.replaceChildren(el("p", null, this.text("noAccounts")));
+      }
       if (id) {
         // an issued invoice cannot be changed: nothing to edit
         if (!(await this.read(id))) return this.replaceChildren();
@@ -95,6 +102,13 @@ export class EditorElement extends I3cmElement {
     }
   }
 
+  private addCustomer(v: View): string {
+    let label = customerLabel(of(v, "accounting:Debtor"), of(v, "base:Person"), of(v, "base:Company")) || v.id;
+    if (this.customers.has(label)) label += ` ${v.id.slice(0, 8)}`;
+    this.customers.set(label, v.id);
+    return label;
+  }
+
   private first(): string {
     return this.accounts.length === 1 ? (this.accounts[0]?.id ?? "") : "";
   }
@@ -107,7 +121,13 @@ export class EditorElement extends I3cmElement {
     const customer = view?.references?.customer?.[0];
     this.version = view?._version;
     for (const [k] of HEAD) this.head[k] = str(inv[k]);
-    this.head.customer = [...this.customers].find(([, v]) => v === customer)?.[0] ?? "";
+    this.currency = str(inv.currency) || "EUR";
+    let label = [...this.customers].find(([, v]) => v === customer)?.[0];
+    if (!label && customer) {
+      const [more] = await this.batch([customer]);
+      if (more) label = this.addCustomer(more);
+    }
+    this.head.customer = label ?? "";
     const { items } = await fetchAll<Summary>(this.api, `/v1/objects/${id}/ends/lines`, { pageSize: 1000, maxPages: 1 });
     const found = await this.batch(items.map((l) => l.id));
     this.rows = found
@@ -117,6 +137,11 @@ export class EditorElement extends I3cmElement {
         id: v.id, description: str(l.description), quantity: shown(l.quantity, this.lang), unit: str(l.unit),
         unitPrice: shown(l.unitPrice, this.lang, 2), priceIncludesTax: l.priceIncludesTax === true, account: v.references?.account?.[0] ?? "",
       }));
+    // what cannot be shown must be chosen anew: until then nothing is issued
+    const known = new Set(this.accounts.map((a) => a.id));
+    const lost = this.rows.filter((r) => !known.has(r.account));
+    for (const r of lost) r.account = "";
+    this.dirty = lost.length > 0 || !label;
     return true;
   }
 
@@ -151,14 +176,17 @@ export class EditorElement extends I3cmElement {
     this.issueButton.textContent = this.text("issue");
     this.issueButton.onclick = () => void this.issue();
     this.issueButton.hidden = !this.context?.id;
-    this.replaceChildren(
-      el("form", { onsubmit: (ev: Event) => { ev.preventDefault(); void this.save(); } },
+    this.form.replaceChildren(
         field("customer", typed("text", "customer", { list: names, required: "", size: "40", autocomplete: "off" })),
+        ...(this.truncated ? [el("div", null, this.text("truncated"))] : []),
         el("datalist", { id: names }, ...[...this.customers.keys()].sort((x, y) => x.localeCompare(y)).map((n) => el("option", { value: n }))),
         ...HEAD.map(([k, type]) => field(k, typed(type, k, k === "subject" ? { size: "40" } : {}))),
         el("table", null, el("thead", null, el("tr", null, ...heads.map((h) => el("th", { scope: "col" }, this.text(h))), el("th"))), this.body),
         el("button", { type: "button", onclick: () => { this.rows.push(emptyRow(this.rows.at(-1)?.account ?? this.first())); this.touched(); this.drawRows(true); } }, this.text("add")),
-        this.totals, this.saveButton, " ", this.issueButton, this.status));
+        this.totals, this.saveButton, " ", this.issueButton);
+    this.replaceChildren(
+      el("form", { onsubmit: (ev: Event) => { ev.preventDefault(); void this.save(); } },
+        this.form, this.status));
     this.drawRows();
     this.buttons();
   }
@@ -171,7 +199,7 @@ export class EditorElement extends I3cmElement {
           oninput: (ev: Event) => {
             const box = ev.target as HTMLInputElement;
             row[key] = box.value;
-            if (key === "quantity" || key === "unitPrice") box.setAttribute("aria-invalid", String(box.value !== "" && decimal(box.value) === null));
+            if (key === "quantity" || key === "unitPrice") box.setAttribute("aria-invalid", String(box.value !== "" && decimal(box.value, this.lang) === null));
             this.touched();
           } }));
       const tick = el("input", { type: "checkbox", "aria-label": `${this.text("priceIncludesTax")} ${i + 1}`, onchange: (ev: Event) => {
@@ -196,6 +224,7 @@ export class EditorElement extends I3cmElement {
   }
 
   private buttons(): void {
+    this.form.toggleAttribute("disabled", this.busy);
     this.saveButton.toggleAttribute("disabled", this.busy || (!this.dirty && !!this.context?.id));
     this.issueButton.toggleAttribute("disabled", this.busy || this.dirty);
     this.issueButton.title = this.dirty ? this.text("saveFirst") : "";
@@ -203,6 +232,7 @@ export class EditorElement extends I3cmElement {
 
   private touched(): void {
     this.dirty = true;
+    this.newKey(); // another content is another request
     this.status.replaceChildren();
     this.buttons();
     clearTimeout(this.timer);
@@ -212,7 +242,7 @@ export class EditorElement extends I3cmElement {
   /** Asks the server what the positions add up to. */
   private count(): void {
     const mine = ++this.seq;
-    const counted = this.rows.filter(countable);
+    const counted = this.rows.filter((r) => countable(r, this.lang));
     const cells = (amounts: Map<Row, string>): void => {
       this.body.querySelectorAll("[data-amount]").forEach((td, i) => {
         const row = this.rows[i];
@@ -224,10 +254,10 @@ export class EditorElement extends I3cmElement {
       this.totals.replaceChildren();
       return;
     }
-    this.post("preview", { lines: lines(counted) }).then((answer) => {
+    this.post("preview", { lines: lines(counted, this.lang) }).then((answer) => {
       if (mine !== this.seq) return;
       const s = answer as unknown as Sums;
-      const eur = (v: string): string => `${shown(v, this.lang, 2)} EUR`;
+      const eur = (v: string): string => `${shown(v, this.lang, 2)} ${this.currency}`;
       cells(new Map(counted.map((r, i) => [r, shown(s.amounts[i], this.lang, 2)])));
       this.totals.replaceChildren(
         el("div", null, `${this.text("net")}: ${eur(s.net)}`),
@@ -236,7 +266,10 @@ export class EditorElement extends I3cmElement {
     }, (e: unknown) => {
       if (mine !== this.seq) return;
       cells(new Map());
-      this.totals.replaceChildren(el("div", null, (e as { description?: string }).description ?? String(e)));
+      const err = e as { description?: string; params?: Record<string, unknown> };
+      // the server counts the rows it got, the person those on the screen
+      const row = counted[Number(err.params?.position) - 1];
+      this.totals.replaceChildren(el("div", null, (row ? `${this.rows.indexOf(row) + 1}: ` : "") + (err.description ?? String(e))));
     });
   }
 
@@ -254,18 +287,20 @@ export class EditorElement extends I3cmElement {
     try {
       const { customer: _name, ...head } = this.head;
       const done = await this.post("writeDraft", {
-        ...(id ? { id, version: this.version } : {}), ...head, customer, lines: lines(this.rows.filter((r) => !blank(r))),
+        ...(id ? { id, version: this.version } : {}), ...head, customer, lines: lines(this.rows.filter((r) => !blank(r)), this.lang),
       }, this.key);
-      this.dirty = false;
-      this.busy = false;
       this.newKey();
       if (id) {
+        // `dirty` ends with what was read: if that fails, nothing can be issued
         await this.read(id);
+        this.busy = false;
         this.draw();
         this.count();
         this.status.replaceChildren(el("div", null, this.text("saved")));
         this.changed();
       } else {
+        this.busy = false;
+        this.dirty = false;
         // ready for the next one; the draft just written is one click away
         this.head = { ...this.head, customer: "", subject: "", orderReference: "" };
         this.rows = [emptyRow(this.first())];
@@ -285,7 +320,7 @@ export class EditorElement extends I3cmElement {
     this.busy = true;
     this.buttons();
     try {
-      const done = await this.post("issue", { id: this.context?.id }, this.key);
+      const done = await this.post("issue", { id: this.context?.id, version: this.version }, this.key);
       this.replaceChildren(el("p", { role: "status" }, `${this.text("issued")} ${str(done.number)}`));
       this.changed();
     } catch (e) {

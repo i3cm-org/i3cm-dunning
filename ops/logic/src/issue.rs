@@ -100,6 +100,9 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
             if text(a, "kind") != Some("revenue") {
                 return Err(bad_line(*pos, "the account is no revenue account"));
             }
+            if a.get("active") == Some(&json!(false)) {
+                return Err(bad_line(*pos, "the account is not active any more"));
+            }
             let category = text(a, "vatCategory")
                 .ok_or_else(|| bad_line(*pos, "the account has no VAT category"))?;
             let rate = match a.get("vatRate").filter(|v| !v.is_null()) {
@@ -203,7 +206,7 @@ fn view_date(inv: &Map<String, Value>) -> Value {
     json!({ "date": text(inv, "date") })
 }
 
-/// Operation `issue` (`{id}`): give a draft its number, book it and freeze it.
+/// Operation `issue` (`{id, version?}`): give a draft its number, book it and freeze it.
 pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = needs(params, "id")?;
     let view = host.get(id)?;
@@ -227,6 +230,17 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     if !host.may(id, "freeze")? {
         return Err(not_allowed("issue invoices"));
+    }
+    // what is issued is what the person saw; positions are parts, their changes count as well
+    let seen = params.get("version").filter(|v| !v.is_null());
+    if seen.is_some_and(|v| *v != view["_version"]) {
+        return Err(error(
+            "invoicing.draft_changed",
+            409,
+            "somebody changed the draft in the meantime",
+            "Open it again, look at it and issue it then.",
+            json!({ "id": id }),
+        ));
     }
     let sys = host.system()?;
     let sys = sys.as_ref();

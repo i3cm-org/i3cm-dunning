@@ -1533,7 +1533,10 @@ fn a_draft_is_written_changed_and_issued() {
     assert_eq!(w.attr(&old[2], LINE, "position"), 2);
     assert!(empty("subject"));
     assert_eq!(w.attr(&d, INVOICE, "serviceStart"), "2027-01-01");
-    let r = w.run(issue::issue, json!({ "id": d }));
+    let e = w.fails(issue::issue, json!({ "id": d, "version": -1 }));
+    assert_eq!(e["error_id"], "invoicing.draft_changed");
+    let seen = w.view(&d)["_version"].clone();
+    let r = w.run(issue::issue, json!({ "id": d, "version": seen }));
     assert_eq!(r["total"], "481.95"); // 405 net
     let e = w.fails(entry::write_draft, json!({ "id": d, "lines": [] }));
     assert_eq!(e["error_id"], "invoicing.already_issued");
@@ -1567,6 +1570,18 @@ fn a_draft_names_the_position_that_is_wrong() {
         json!({ "id": d, "date": "2027-02-30", "lines": [good] }),
     );
     assert_eq!(e["error_id"], "invoicing.bad_date");
+    let e = w.fails(
+        entry::write_draft,
+        json!({ "id": d, "subject": 7, "lines": [good] }),
+    );
+    assert_eq!(e["error_id"], "invoicing.bad_text");
+    let mut fine = good.clone();
+    fine["unitPrice"] = json!("1.2345678");
+    let e = w.fails(entry::write_draft, json!({ "id": d, "lines": [fine] }));
+    assert_eq!(e["error_id"], "invoicing.bad_line");
+    w.set("rev0", ACCOUNT, json!({ "active": false }));
+    let e = w.fails(issue::issue, json!({ "id": d }));
+    assert_eq!(e["error_id"], "invoicing.bad_line");
 }
 
 #[test]

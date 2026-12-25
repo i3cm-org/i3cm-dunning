@@ -3,8 +3,10 @@ export interface Row { id?: string; description: string; quantity: string; unit:
 export interface Head { customer: string; subject: string; serviceStart: string; serviceEnd: string; date: string; dueDate: string; orderReference: string }
 
 /** A number as typed, with a comma or a point; null if it is none. `1.234,50` and `1,234.50` are
- *  read by their last mark; a single mark is always the decimal one. */
-export function decimal(typed: string): string | null {
+ *  read by their last mark, a single mark is the decimal one. Only `1.500` in German and `1,500` in
+ *  English could mean both, so they are refused. */
+export function decimal(typed: string, lang = ""): string | null {
+  if (new RegExp(lang.startsWith("de") ? "^-?[1-9]\\d{0,2}\\.\\d{3}$" : lang ? "^-?[1-9]\\d{0,2},\\d{3}$" : "$^").test(typed.trim())) return null;
   const s = typed.replace(/[\s'’]/g, "");
   const last = Math.max(s.lastIndexOf(","), s.lastIndexOf("."));
   const both = s.includes(",") && s.includes(".");
@@ -23,17 +25,17 @@ export function shown(value: unknown, lang: string, places = 0): string {
 export const emptyRow = (account = ""): Row => ({ description: "", quantity: "1", unit: "", unitPrice: "", priceIncludesTax: false, account });
 
 /** Nothing typed yet: such a row is neither counted nor saved. */
-export const blank = (r: Row): boolean => !r.id && !r.description.trim() && !r.unitPrice.trim();
+export const blank = (r: Row): boolean => !r.id && !r.description.trim() && !r.unitPrice.trim() && !r.unit.trim() && ["", "1"].includes(r.quantity.trim());
 
 /** The row can be counted. */
-export const countable = (r: Row): boolean => decimal(r.quantity) !== null && decimal(r.unitPrice) !== null && r.account !== "";
+export const countable = (r: Row, lang = ""): boolean => decimal(r.quantity, lang) !== null && decimal(r.unitPrice, lang) !== null && r.account !== "";
 
-/** Rows as the operations take them; a number that is none goes as typed, so the server names the position. */
-export function lines(rows: Row[]): Array<Record<string, unknown>> {
+/** Rows as the operations take them; a number that is none goes as `?`, so the server names the position. */
+export function lines(rows: Row[], lang = ""): Array<Record<string, unknown>> {
   return rows.map((r) => ({
     ...(r.id ? { id: r.id } : {}),
-    description: r.description.trim(), quantity: decimal(r.quantity) ?? r.quantity, unit: r.unit.trim(),
-    unitPrice: decimal(r.unitPrice) ?? r.unitPrice, priceIncludesTax: r.priceIncludesTax, account: r.account,
+    description: r.description.trim(), quantity: decimal(r.quantity, lang) ?? "?", unit: r.unit.trim(),
+    unitPrice: decimal(r.unitPrice, lang) ?? "?", priceIncludesTax: r.priceIncludesTax, account: r.account,
   }));
 }
 

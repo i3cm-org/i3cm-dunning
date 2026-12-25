@@ -263,3 +263,5 @@ invoicing-editor-noCustomer = Wähle einen Kunden aus der Liste.
 invoicing-form-markReturned = Kam zurück
 invoicing-field-returned = Zurück am (leer: heute)
 invoicing-form-missing = Fülle bitte alle Pflichtfelder aus.
+invoicing-editor-noAccounts = Du kannst hier nichts bearbeiten: Es ist kein Erlöskonto für dich lesbar.
+invoicing-editor-truncated = Die Liste zeigt nicht alle Kunden.

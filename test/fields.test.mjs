@@ -44,6 +44,8 @@ test("every form and button of the templates has its texts in both languages", (
 test("numbers are read with a comma or a point and shown in the person's language", () => {
   for (const [typed, value] of [["12,5", "12.5"], ["12.5", "12.5"], ["1.234,50", "1234.50"], ["1,234.50", "1234.50"], ["1 234", "1234"], ["-3", "-3"], ["", null], ["1,2,3", null], ["x", null], ["0,1234567", null]])
     assert.equal(decimal(typed), value, typed);
+  for (const [typed, lang, value] of [["1.500", "de", null], ["1,500", "de", "1.500"], ["1,500", "en", null], ["1.500", "en", "1.500"], ["0.125", "de", "0.125"], ["33,335", "de", "33.335"], ["1.500,00", "de", "1500.00"]])
+    assert.equal(decimal(typed, lang), value, `${typed} ${lang}`);
   assert.equal(shown("33.335000", "de", 2), "33,335");
   assert.equal(shown("15.000000", "en", 2), "15.00");
   assert.equal(shown("3.000000", "de"), "3");

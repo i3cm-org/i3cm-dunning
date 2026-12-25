@@ -5,9 +5,9 @@ the tenant's time zone.
 
 | Operation | Parameters | Profile | What it does |
 |---|---|---|---|
-| `issue` | `id` of a draft | `issuer` | numbers, books and freezes the invoice |
+| `issue` | `id` of a draft, `version`? | `issuer` | numbers, books and freezes the invoice; with `version` (the `_version` read) only if nobody changed the draft since |
 | `addArticle` | `id` of a draft, `article`, `quantity`, `account` | `author` | needs `catalog` and its profile `reader`: a new position with text, unit and price of an article |
-| `writeDraft` | `id`?, `version`?, `customer`, `subject`?, `serviceStart`?, `serviceEnd`?, `date`?, `dueDate`?, `orderReference`?, `intro`?, `closing`?, `lines: [{id?, description, quantity, unit?, unitPrice, priceIncludesTax?, account}]` | `author` | writes a new draft or changes one, with all its positions; `lines` is the whole list, what is left out is deleted |
+| `writeDraft` | `id`?, `version`?, `customer` (for a new one), `subject`?, `serviceStart`?, `serviceEnd`?, `date`?, `dueDate`?, `orderReference`?, `intro`?, `closing`?, `lines: [{id?, description, quantity, unit?, unitPrice, priceIncludesTax?, account}]` | `author` | writes a new draft or changes one, with all its positions; `lines` is the whole list, what is left out is deleted |
 | `preview` | `lines` as above | `author` | what the positions add up to; writes nothing |
 | `copyAsDraft` | `id` of an invoice | `author` | a new draft with the same customer, texts and positions |
 | `markSent` | `id`, `date`? | `clerk` | the letter went out: an open item stands for its invoice, or a reminder |

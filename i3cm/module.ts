@@ -57,6 +57,9 @@ export const filters: Record<string, FilterDef> = {
   unsent: { type: "invoicing:Billing", where: "sentOn.empty() and (reversed.empty() or reversed = false)" },
   held: { type: "invoicing:NextReminder", where: "heldBecause.exists()" },
   feesToReverse: { type: "invoicing:Reminder", where: "feeToReverse = true" },
+  /** Letters without a document that are not put off either. */
+  invoiceUnwritten: { type: "invoicing:Invoice", where: "status = 'issued' and papers.empty() and letterHolds.empty()" },
+  reminderUnwritten: { type: "invoicing:Reminder", where: "sentOn.empty() and withdrawnBecause.empty() and papers.empty() and letterHolds.empty()" },
   /** Letters that cannot be written now. */
   lettersHeld: { type: "invoicing:LetterHeld", where: "heldOn.exists()" },
   running: { type: "invoicing:InstalmentPlan", where: "endedOn.empty()" },

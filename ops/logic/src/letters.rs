@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use crate::dunning::{BUDGET, PORTION};
+use crate::dunning::BUDGET;
 use crate::issue::tax_account;
 use crate::money::{CENT, format_decimal, parse_money, parse_value, times, vat, vat_within};
 use crate::state::{State, debtor_name, group_of};
@@ -17,11 +17,15 @@ use crate::{
 
 pub const TEMPLATE: &str = "tpl:Template";
 pub const EDITION: &str = "tpl:Edition";
+const RETIRED: &str = "tpl:Retired";
 pub const PAPER: &str = "invoicing:Paper";
 pub const HELD: &str = "invoicing:LetterHeld";
-const NO_INVOICE_PAPER: &str = "status = 'issued' and papers.empty() and letterHolds.empty()";
-const NO_REMINDER_PAPER: &str =
-    "sentOn.empty() and withdrawnBecause.empty() and papers.empty() and letterHolds.empty()";
+// a query may follow references only by named filters
+const NO_INVOICE_PAPER: &str = "@invoicing:invoiceUnwritten";
+const NO_REMINDER_PAPER: &str = "@invoicing:reminderUnwritten";
+/// Letters in one run at most: `tpl` checks each document again at the end of the order, and that counts
+/// against the ten seconds of the order as well.
+const PORTION: usize = 6;
 /// Letters put off are looked at once a day.
 const HELD_DUE: &str = "heldOn < today()";
 
@@ -70,11 +74,25 @@ fn templates_room(sys: &dyn Host) -> Result<String, String> {
     ))
 }
 
-/// Bring the templates that are missing. One that is there stays, retired or changed by an author.
+/// Brings the templates that are missing. One that is there stays, retired or changed by an author.
+/// Answers how many steps it made: `tpl` publishes an edition only in an order in which nobody else wrote
+/// it, so a template is made in one run and published in the next.
 pub fn bring_templates(sys: &dyn Host) -> Result<usize, String> {
-    let mut brought = 0;
+    let made = "purpose.startsWith('invoicing:') and _createdBy = %me";
+    let mut steps = 0;
+    for id in find(sys, TEMPLATE, Some(made), 20)? {
+        let v = sys.get(&id)?;
+        if !has(&v, RETIRED) && first_end(&v, "current").is_none() {
+            sys.call("tpl:publish", &json!({ "template": id }))?;
+            steps += 1;
+        }
+    }
+    if steps > 0 {
+        return Ok(steps);
+    }
     for (purpose, name, kind, for_type, title, file) in BROUGHT {
-        if !find(sys, TEMPLATE, Some(&format!("purpose = '{purpose}'")), 1)?.is_empty() {
+        let there = format!("purpose = '{purpose}'");
+        if !find(sys, TEMPLATE, Some(&there), 1)?.is_empty() {
             continue;
         }
         let room = templates_room(sys)?;
@@ -85,16 +103,15 @@ pub fn bring_templates(sys: &dyn Host) -> Result<usize, String> {
             technique["eInvoice"] = json!("factur-x-en16931");
         }
         let ticket = sys.upload(file.as_bytes())?;
-        let done = sys.order(&json!([
+        sys.order(&json!([
             { "op": "create", "ref": series, "room": room, "types": { TEMPLATE: { "name": name, "kind": kind, "purpose": purpose, "forType": for_type } } },
             { "op": "create", "ref": edition, "room": room, "types": { EDITION: technique } },
             { "op": "link", "reference": "tpl:Edition.template", "from": edition, "to": series },
             { "op": "content", "id": edition, "mediaType": "text/plain", "filename": "template.typ", "ticket": ticket },
         ]))?;
-        sys.call("tpl:publish", &json!({ "template": done[&series] }))?;
-        brought += 1;
+        steps += 1;
     }
-    Ok(brought)
+    Ok(steps)
 }
 
 /// The template in force for a purpose and a type; none if the tenant retired it.
@@ -104,7 +121,7 @@ fn in_force(sys: &dyn Host, purpose: &str, for_type: &str) -> Result<Option<Stri
         let fits =
             part(&v, TEMPLATE).is_some_and(|p| text(p, "forType").is_none_or(|t| t == for_type));
         // `tpl` would refuse, and a refused call takes back the whole run
-        if fits && !has(&v, "tpl:Retired") && first_end(&v, "current").is_some() {
+        if fits && !has(&v, RETIRED) && first_end(&v, "current").is_some() {
             return Ok(Some(id));
         }
     }

@@ -141,7 +141,7 @@ Issuing writes the VAT of the revenue account at the line of the entry (`taxCate
 
 Every issued invoice, every cancellation and every reminder gets one document (`dms:Document` with
 `invoicing:Paper`) in the room `invoicing`. The schedule `letters` asks the module `tpl` for it within a
-minute or so, up to 8 per run; a drone of `tpl` makes the PDF. Issuing does not wait for it, so a broken
+minute or so, up to 6 per run; a drone of `tpl` makes the PDF. Issuing does not wait for it, so a broken
 template keeps nobody from issuing.
 
 The same schedule brings three templates in German to the room `tpl` and finds them by their purpose. One that

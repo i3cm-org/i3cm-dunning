@@ -542,18 +542,17 @@ impl Host for As<'_> {
             }
             match f["where"].as_str() {
                 None => true,
+                Some(s) if s.starts_with("purpose.startsWith(") => true,
                 Some("name = 'tpl'") => p["name"] == "tpl",
                 Some(s) if s.starts_with("purpose = '") => p["purpose"] == s[11..s.len() - 1],
                 Some("heldOn < today()") => p["heldOn"].as_str().unwrap() < today.as_str(),
-                Some("status = 'issued' and papers.empty() and letterHolds.empty()") => {
+                Some("@invoicing:invoiceUnwritten") => {
                     p["status"] == "issued"
                         && first_end(&v, "papers")
                             .or(first_end(&v, "letterHolds"))
                             .is_none()
                 }
-                Some(
-                    "sentOn.empty() and withdrawnBecause.empty() and papers.empty() and letterHolds.empty()",
-                ) => {
+                Some("@invoicing:reminderUnwritten") => {
                     text(p, "sentOn").is_none()
                         && text(p, "withdrawnBecause").is_none()
                         && first_end(&v, "papers")
@@ -2256,7 +2255,8 @@ fn adds_up(w: &World, invoice: &str) -> Value {
 #[test]
 fn templates_are_brought_once() {
     let w = World::new();
-    assert_eq!(w.scheduled(letters::letters)["templates"], 3);
+    assert_eq!(w.scheduled(letters::letters)["templates"], 3, "made");
+    assert_eq!(w.scheduled(letters::letters)["templates"], 3, "published");
     assert_eq!(w.scheduled(letters::letters)["requested"], 0);
     assert_eq!(w.all(letters::TEMPLATE).len(), 3);
 }
@@ -2441,7 +2441,7 @@ fn a_reminder_claims_open_fees_of_earlier_ones() {
 #[test]
 fn a_retired_template_puts_its_letters_off() {
     let w = World::new();
-    w.scheduled(letters::letters);
+    write_letters(&w);
     for t in w.all(letters::TEMPLATE) {
         w.attach(&t, "tpl:Retired", json!({}));
     }

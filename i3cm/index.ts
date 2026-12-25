@@ -1,1 +1,1 @@
-export { Invoice, Line, Billing, NextReminder, Dispatching, Settle, Outside, DecisionDue, DunningBlock, Customer, Reminder, InstalmentPlan, Instalment, CustomerGroup, Stage, Counter, TaxAccount, Config, Paper, LetterHeld } from "./types/invoicing";
+export { Invoice, Line, Billing, NextReminder, Dispatching, Settle, Outside, DecisionDue, DunningBlock, Customer, Reminder, InstalmentPlan, Instalment, CustomerGroup, Stage, Counter, TaxAccount, Config, Paper, LetterHeld, LetterMail } from "./types/invoicing";

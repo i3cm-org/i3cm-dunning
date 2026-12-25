@@ -12,7 +12,8 @@ the tenant's time zone.
 | `preview` | `lines` as above | `author` | what the positions add up to; writes nothing |
 | `copyAsDraft` | `id` of an invoice | `author` | a new draft with the same customer, texts and positions |
 | `cancel` | `id` of an issued invoice, `reason`, `fees`? | `issuer` | takes the invoice back in full; see [Cancelling](#cancelling) |
-| `markSent` | `id`, `date`? | `clerk` | the letter went out: an open item stands for its invoice, or a reminder |
+| `markSent` | `id`, `date`? | `clerk` | the letter went out: an open item stands for its invoice, a reminder, or the note `LetterMail` of a letter |
+| `sendAgain` | `id` of a document or its note `LetterMail` | `clerk` | sends the letter by mail once more; see [Sending by mail](#sending-by-mail) |
 | `markReturned` | `id`, `date`? | `clerk` | the letter did not arrive; it has to go out again |
 | `withdrawReminder` | `id` of a reminder, `until`, `note`? | `clerk` | takes back a reminder that has not gone out and blocks the claim through `until`; then the stage is due again |
 | `takeOver` | `id` of an open item, `sentOn`, `number` or `invoice`, `stage`? | `clerk` | looks after a claim from before; `invoice` only if no other claim belongs to it, else give its `number` |
@@ -170,6 +171,39 @@ no other is made; delete that document and the module asks for a new one.
 An electronic invoice needs more than a printed one, so issuing asks for it (`missing`): an identifier of the
 issuer (`sellerId`, `registration` or a VAT ID), the reason at accounts without VAT (`exemptionReason`), the VAT
 IDs of both sides for reverse charge and the issuer's for exports.
+
+## Sending by mail
+
+With the module `mail` the letters go out by themselves. An administrator
+
+1. gives the account of this module the profile `mail:sender` at the room of one mailbox, and
+2. writes the id of that mailbox to `mailbox` of `invoicing:Config`.
+
+Only letters made from then on are sent (`byMail` at `invoicing:Paper`), so older ones never go out all at once.
+The schedule `dispatch` (every minute, up to 5 letters) hands a finished PDF to `mail:sendRendered`. It answers
+`off` with what is missing: `module`, `off` (no mailbox set), `mailbox` (not to be read), `right`, `retired` (the mailbox),
+`smtp`, `sender`. Letters handed over before are followed all the same. 300 letters take about an hour. The text of the mail
+is in German and fixed; the letter itself is the attachment.
+
+`invoicing:LetterMail` says what became of a letter:
+
+| `mailState` | Meaning |
+|---|---|
+| `queued` | handed to `mail` |
+| `sent` | the mail server took it; the invoice or reminder gets `sentOn`, and the days to the next stage count |
+| `failed` | it did not go out; `mailProblem` says why (`tooLarge`: a document over 1.5 MB) |
+| `returned` | it bounced: as `markReturned`, nothing is reminded until it went out again |
+| `byHand` | the customer gets letters (`letter`) or has no mail address (`noAddress`): print and post it, then `markSent` with the note, the claim or the reminder |
+| `posted` | a clerk said that it went out |
+| `again` | a clerk wants it sent once more |
+| `dropped` | it need not go out: the reminder was `withdrawn`, or it went out before (`sentAlready`) |
+
+Before a reminder goes out the module looks at the claim again; one that was paid, cancelled or blocked meanwhile
+is withdrawn. One that is with `mail` already still goes out. A bounce is looked for once a day, as long as the mailbox
+waits for one (`bounceWait`, 30 days by default); a later one is not noticed. An invoice paid before it went out is still
+sent, and one cancelled before goes out ahead of its cancellation. The list "Not sent" (filter `mailTrouble`) shows what somebody has to look after.
+`sendAgain {id}` (profile `clerk`; the note or the document) sends a letter once more, to the address the
+customer has now. Do not send a failed letter again inside `mail`: this module would not learn of it.
 
 ## When a claim is reminded
 

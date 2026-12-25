@@ -4,7 +4,8 @@
 wit_bindgen::generate!({ path: "../wit", world: "module" });
 
 use invoicing_logic::{
-    Host, articles, billing, cancel, dunning, entry, error, issue, letters, plan, run, setup,
+    Host, articles, billing, cancel, dispatch, dunning, entry, error, issue, letters, plan, run,
+    setup,
 };
 use serde_json::{Value, json};
 use std::borrow::Borrow;
@@ -91,6 +92,8 @@ impl Guest for Invoicing {
             "dunningState" => dunning::dunning_state(&host, &p),
             "remind" => dunning::remind(&host, &p),
             "letters" => letters::letters(&host, &p),
+            "dispatch" => dispatch::dispatch(&host, &p),
+            "sendAgain" => dispatch::send_again(&host, &p),
             "settle" => dunning::settle(&host, &p),
             "setup" => setup::setup(&host, &p),
             "cancel" => cancel::cancel(&host, &p),

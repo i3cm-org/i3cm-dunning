@@ -65,6 +65,13 @@ export const decisions = aspect("decisions", {
   nodes: { "invoicing:DecisionDue": { attributes: { ...claim, decisionSince: "decisionSince" } } },
 });
 
+/** Letters that did not go out by mail, came back, or have to be posted. */
+export const mailings = aspect("mailings", {
+  entry: { type: "invoicing:LetterMail", where: "@mailTrouble" },
+  icons: { "invoicing:LetterMail": "dispatch.svg" },
+  nodes: { "invoicing:LetterMail": { attributes: { invoice: "mailedPaper.paperInvoice.number", reminder: "mailedPaper.paperReminder.number", mailState: "mailState", mailProblem: "mailProblem", mailedTo: "mailedTo", handedOn: "handedOn" } } },
+});
+
 /** Instalment plans still running. */
 export const plans = aspect("plans", {
   entry: { type: "invoicing:InstalmentPlan", where: "@running" },

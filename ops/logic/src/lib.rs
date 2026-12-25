@@ -11,6 +11,7 @@ pub mod articles;
 pub mod billing;
 pub mod cancel;
 pub mod dates;
+pub mod dispatch;
 pub mod dunning;
 pub mod entry;
 pub mod issue;

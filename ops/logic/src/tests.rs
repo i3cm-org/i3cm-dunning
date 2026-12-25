@@ -43,6 +43,7 @@ const REFS: &[(&str, &str, &str)] = &[
         "heldReminder",
         "letterHolds",
     ),
+    ("invoicing:LetterMail.mailedPaper", "mailedPaper", "mails"),
     ("tpl:Edition.template", "template", "editions"),
     ("tpl:Template.current", "current", "currentOf"),
     ("base:Room.parent", "parent", "rooms"),
@@ -85,6 +86,7 @@ struct World {
     issuer: Cell<bool>,
     /// Is `stock` active, and what was it asked for?
     stock: Cell<bool>,
+    mail: Cell<bool>,
     calls: RefCell<Vec<Value>>,
 }
 
@@ -106,6 +108,7 @@ impl World {
             author: Cell::new(true),
             issuer: Cell::new(true),
             stock: Cell::new(false),
+            mail: Cell::new(false),
             calls: RefCell::default(),
         };
         w.put(
@@ -526,6 +529,8 @@ impl Host for As<'_> {
         Ok(match art {
             "freeze" => self.0.issuer.get(),
             "write" => id != "elsewhere",
+            "read" => self.0.objects.borrow().contains_key(id),
+            "create@mail:SendRight" | "create@mail:Mail" => id == "room-mail",
             "create@invoicing:InstalmentPlan" => self.0.clerk.get(),
             "create@invoicing:Invoice" => self.0.author.get(),
             other => panic!("may {other}"),
@@ -545,6 +550,19 @@ impl Host for As<'_> {
                 Some(s) if s.starts_with("purpose.startsWith(") => true,
                 Some("name = 'tpl'") => p["name"] == "tpl",
                 Some(s) if s.starts_with("purpose = '") => p["purpose"] == s[11..s.len() - 1],
+                Some("@invoicing:toMail") => {
+                    let paper = part(&v, letters::PAPER).unwrap();
+                    paper.get("byMail") == Some(&json!(true)) && first_end(&v, "mails").is_none()
+                }
+                Some("mailState = 'again'") => p["mailState"] == "again",
+                Some("mailState = 'queued'") => p["mailState"] == "queued",
+                Some("mailState = 'sent' and watchUntil >= today() and checkedOn < today()") => {
+                    p["mailState"] == "sent"
+                        && p["watchUntil"]
+                            .as_str()
+                            .is_some_and(|d| d >= today.as_str())
+                        && p["checkedOn"].as_str().is_some_and(|d| d < today.as_str())
+                }
                 Some("heldOn < today()") => p["heldOn"].as_str().unwrap() < today.as_str(),
                 Some("@invoicing:invoiceUnwritten") => {
                     p["status"] == "issued"
@@ -602,7 +620,9 @@ impl Host for As<'_> {
     fn call(&self, op: &str, p: &Value) -> Result<Value, String> {
         assert_eq!(
             self.1,
-            op.starts_with("accounting:") || op.starts_with("tpl:"),
+            ["accounting:", "tpl:", "mail:"]
+                .iter()
+                .any(|n| op.starts_with(n)),
             "{op} as the wrong one"
         );
         match op {
@@ -625,10 +645,29 @@ impl Host for As<'_> {
                 values["data"] = p["data"].clone();
                 values["template"] = p["template"].clone();
                 self.0.put(&id, letters::PAPER, values);
+                self.0.attach(&id, "dms:Document", json!({}));
+                self.0.attach(
+                    &id,
+                    "tpl:Generated",
+                    json!({ "generatedAt": "2027-01-01T00:00:00Z" }),
+                );
                 for (reference, to) in p["mark"]["links"].as_object().unwrap() {
                     self.0.link(reference, &id, to.as_str().unwrap());
                 }
                 Ok(json!({ "document": id, "state": "open" }))
+            }
+            "mail:sendRendered" => {
+                let item = &p["items"][0];
+                let key = item["key"].as_str().unwrap().to_string();
+                assert!(!self.0.objects.borrow().contains_key(&key), "{key} twice");
+                self.0.calls.borrow_mut().push(p.clone());
+                if item["to"][0] == "refused@example.org" {
+                    return Ok(
+                        json!({ "results": [{ "error": { "error_id": "mail.bad_address" } }] }),
+                    );
+                }
+                self.0.put(&key, "mail:SendLog", json!({}));
+                Ok(json!({ "results": [{ "id": key }] }))
             }
             "stock:cancelHandOver" => {
                 self.0.calls.borrow_mut().push(p.clone());
@@ -674,7 +713,7 @@ impl Host for As<'_> {
     fn modules(&self) -> Result<Value, String> {
         // installed on the instance all the time, active in the tenant or not
         Ok(
-            json!([{ "name": "accounting", "active": true }, { "name": "stock", "active": self.0.stock.get() }]),
+            json!([{ "name": "accounting", "active": true }, { "name": "stock", "active": self.0.stock.get() }, { "name": "mail", "active": self.0.mail.get() }]),
         )
     }
     fn rooms(&self) -> Result<Value, String> {
@@ -2494,4 +2533,263 @@ fn lines_on_one_account_have_one_vat() {
     let out = w.run(run::issue_waiting, json!({ "ids": ["same", "two"] }));
     assert_eq!(out["issued"][0]["id"], "same", "{out}");
     assert_eq!(out["skipped"], json!([{ "id": "two", "why": ["booking"] }]));
+}
+
+/// Sending is set up: the module `mail`, a mailbox and the right to send from it.
+fn mailing() -> World {
+    let w = World::new();
+    w.mail.set(true);
+    w.put(
+        "box",
+        "mail:Mailbox",
+        json!({ "smtpServer": "smtp.example.org", "account": "kasse@example.org" }),
+    );
+    w.objects.borrow_mut().get_mut("box").unwrap()["references"]["room"] = json!(["room-mail"]);
+    w.set(&w.only(CONFIG), CONFIG, json!({ "mailbox": "box" }));
+    w
+}
+
+/// The note about the one letter of an invoice or reminder.
+fn mail_of(w: &World, about: &str) -> String {
+    let paper = first_end(&w.view(about), "papers").expect("no document");
+    first_end(&w.view(&paper), "mails").expect("no note")
+}
+
+fn mail_state(w: &World, about: &str) -> (String, Option<String>) {
+    let m = mail_of(w, about);
+    let of = |k: &str| w.attr(&m, dispatch::MAIL, k).as_str().map(String::from);
+    (of("mailState").unwrap(), of("mailProblem"))
+}
+
+/// What the drone of `mail` reports.
+fn outcome(w: &World, about: &str, log: Value) {
+    let mail = w.attr(&mail_of(w, about), dispatch::MAIL, "mail");
+    w.set(mail.as_str().unwrap(), "mail:SendLog", log);
+}
+
+fn issued(w: &World) -> String {
+    let d = w.draft(&[("1", "100", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    write_letters(w);
+    d
+}
+
+#[test]
+fn an_invoice_goes_out_by_mail_and_dunning_starts() {
+    let w = mailing();
+    let d = issued(&w);
+    let item = w.billing_of(&d);
+    assert_eq!(w.scheduled(dispatch::dispatch)["queued"], 1);
+    let call = w.calls.borrow()[0].clone();
+    assert_eq!(call["items"][0]["to"], json!(["e@example.org"]));
+    assert_eq!(call["items"][0]["subject"], "Rechnung R-2027-0001");
+    let body = call["items"][0]["parts"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        body.contains("R-2027-0001 vom 10.01.2027") && body.contains("TSV"),
+        "{body}"
+    );
+    // still on its way: nothing is said about the invoice
+    assert_eq!(w.scheduled(dispatch::dispatch)["queued"], 0);
+    assert!(text(part(&w.view(&item), BILLING).unwrap(), "sentOn").is_none());
+    outcome(&w, &d, json!({ "outcome": "sent" }));
+    assert_eq!(w.on("2027-01-11").scheduled(dispatch::dispatch)["sent"], 1);
+    assert_eq!(w.attr(&item, BILLING, "sentOn"), "2027-01-11");
+    assert!(!has(&w.view(&item), DISPATCHING) && has(&w.view(&item), NEXT));
+    assert_eq!(w.calls.borrow().len(), 1);
+}
+
+#[test]
+fn a_bounce_stops_dunning_until_it_is_sent_again() {
+    let w = mailing();
+    let d = issued(&w);
+    let item = w.billing_of(&d);
+    w.scheduled(dispatch::dispatch);
+    let note = mail_of(&w, &d);
+    let e = w.fails(dispatch::send_again, json!({ "id": note }));
+    assert_eq!(e["error_id"], "invoicing.wrong_state");
+    outcome(&w, &d, json!({ "outcome": "sent" }));
+    w.scheduled(dispatch::dispatch);
+    outcome(&w, &d, json!({ "bounces": 1 }));
+    // looked at once a day
+    assert_eq!(w.scheduled(dispatch::dispatch)["returned"], 0);
+    assert_eq!(
+        w.on("2027-01-12").scheduled(dispatch::dispatch)["returned"],
+        1
+    );
+    assert_eq!(w.attr(&item, BILLING, "invoiceReturnedOn"), "2027-01-12");
+    assert!(w.attr(&item, BILLING, "sentOn").is_null() && !has(&w.view(&item), NEXT));
+    w.set("erika", DEBTOR, json!({ "email": "new@example.org" }));
+    w.run(dispatch::send_again, json!({ "id": note }));
+    assert_eq!(w.scheduled(dispatch::dispatch)["queued"], 1);
+    assert_eq!(
+        w.calls.borrow()[1]["items"][0]["to"],
+        json!(["new@example.org"])
+    );
+    outcome(&w, &d, json!({ "outcome": "sent" }));
+    w.scheduled(dispatch::dispatch);
+    assert_eq!(w.attr(&item, BILLING, "sentOn"), "2027-01-12");
+    assert!(has(&w.view(&item), NEXT));
+}
+
+#[test]
+fn what_cannot_go_by_mail_is_left_to_a_person() {
+    let w = mailing();
+    let a = issued(&w);
+    w.set("erika", DEBTOR, json!({ "email": null }));
+    w.scheduled(dispatch::dispatch);
+    assert_eq!(
+        mail_state(&w, &a),
+        ("byHand".into(), Some("noAddress".into()))
+    );
+    w.run(billing::mark_sent, json!({ "id": w.billing_of(&a) }));
+    assert_eq!(mail_state(&w, &a), ("posted".into(), None));
+    w.set("erika", DEBTOR, json!({ "email": "refused@example.org" }));
+    let b = issued(&w);
+    assert_eq!(w.scheduled(dispatch::dispatch)["failed"], 1);
+    assert_eq!(
+        mail_state(&w, &b),
+        ("failed".into(), Some("mail.bad_address".into()))
+    );
+    w.attach("erika", CUSTOMER, json!({ "way": "letter" }));
+    let c = issued(&w);
+    w.scheduled(dispatch::dispatch);
+    assert_eq!(mail_state(&w, &c), ("byHand".into(), Some("letter".into())));
+}
+
+#[test]
+fn letters_from_before_the_mailbox_stay_where_they_are() {
+    let w = mailing();
+    w.set(&w.only(CONFIG), CONFIG, json!({ "mailbox": null }));
+    issued(&w);
+    assert_eq!(w.scheduled(dispatch::dispatch)["off"], "off");
+    w.set(&w.only(CONFIG), CONFIG, json!({ "mailbox": "box" }));
+    let out = w.scheduled(dispatch::dispatch);
+    assert_eq!(
+        (out["queued"].clone(), w.calls.borrow().len()),
+        (json!(0), 0)
+    );
+    w.mail.set(false);
+    assert_eq!(w.scheduled(dispatch::dispatch)["off"], "module");
+}
+
+#[test]
+fn a_reminder_paid_or_blocked_meanwhile_does_not_go_out() {
+    for blocked in [false, true] {
+        let w = mailing();
+        let item = w.sent();
+        w.morning("2027-02-20");
+        let r = w.last_reminder(&item);
+        write_letters(&w);
+        if blocked {
+            w.attach(
+                &item,
+                BLOCK,
+                json!({ "blockReason": "talks", "blockedUntil": "2027-03-01" }),
+            );
+        } else {
+            w.pay(&item, "0.00");
+        }
+        w.scheduled(dispatch::dispatch);
+        assert_eq!(
+            mail_state(&w, &r),
+            ("dropped".into(), Some("withdrawn".into()))
+        );
+        let why = if blocked { "byHand" } else { "paid" };
+        assert_eq!(w.attr(&r, REMINDER, "withdrawnBecause"), why);
+        assert!(w.calls.borrow().is_empty());
+    }
+}
+
+#[test]
+fn a_reminder_that_went_out_by_mail_starts_the_next_stage() {
+    let w = mailing();
+    let item = w.sent();
+    w.morning("2027-02-20");
+    let r = w.last_reminder(&item);
+    write_letters(&w);
+    w.scheduled(dispatch::dispatch);
+    outcome(&w, &r, json!({ "outcome": "sent" }));
+    w.scheduled(dispatch::dispatch);
+    assert_eq!(w.attr(&r, REMINDER, "sentOn"), "2027-02-20");
+    assert_eq!(w.next(&item), ("2027-03-06".into(), 2));
+}
+
+#[test]
+fn an_invoice_goes_out_before_its_cancellation() {
+    for _ in 0..3 {
+        let w = mailing();
+        let d = issued(&w);
+        w.run(cancel::cancel, json!({ "id": d, "reason": "wrong" }));
+        write_letters(&w);
+        assert_eq!(w.scheduled(dispatch::dispatch)["queued"], 2);
+        let of = |i: usize| w.calls.borrow()[i]["items"][0]["subject"].to_string();
+        assert!(of(0).contains("Rechnung R-2027-0001") && of(1).contains("Stornorechnung"));
+    }
+}
+
+#[test]
+fn a_mailbox_out_of_use_or_a_large_document_holds_up_nothing() {
+    let w = mailing();
+    let d = issued(&w);
+    w.scheduled(dispatch::dispatch);
+    w.attach("box", "dms:Channel", json!({ "state": "retired" }));
+    let later = issued(&w);
+    // the one handed over is followed all the same
+    outcome(
+        &w,
+        &d,
+        json!({ "outcome": "sent", "bounceUntil": "2027-01-17T10:00:00Z" }),
+    );
+    let out = w.scheduled(dispatch::dispatch);
+    assert_eq!(
+        (&out["off"], &out["sent"], &out["queued"]),
+        (&json!("retired"), &json!(1), &json!(0))
+    );
+    assert_eq!(
+        w.attr(&mail_of(&w, &d), dispatch::MAIL, "watchUntil"),
+        "2027-01-17"
+    );
+    w.set("box", "dms:Channel", json!({ "state": "active" }));
+    let paper = first_end(&w.view(&later), "papers").unwrap();
+    w.objects.borrow_mut().get_mut(&paper).unwrap()["content"] = json!({ "size": 9_000_000 });
+    assert_eq!(w.scheduled(dispatch::dispatch)["failed"], 1);
+    assert_eq!(mail_state(&w, &later).1.as_deref(), Some("tooLarge"));
+}
+
+#[test]
+fn a_note_is_closed_by_whoever_posted_the_letter() {
+    let w = mailing();
+    w.attach("erika", CUSTOMER, json!({ "way": "letter" }));
+    let d = issued(&w);
+    w.scheduled(dispatch::dispatch);
+    let note = mail_of(&w, &d);
+    w.run(billing::mark_sent, json!({ "id": note }));
+    assert_eq!(w.attr(&w.billing_of(&d), BILLING, "sentOn"), "2027-01-10");
+    assert_eq!(mail_state(&w, &d).0, "posted");
+    let e = w.fails(billing::mark_sent, json!({ "id": note }));
+    assert_eq!(e["error_id"], "invoicing.wrong_state");
+    // a cancellation has no claim
+    w.run(cancel::cancel, json!({ "id": d, "reason": "wrong" }));
+    write_letters(&w);
+    w.scheduled(dispatch::dispatch);
+    let c = first_end(&w.view(&d), "reversedBy").unwrap();
+    w.run(billing::mark_sent, json!({ "id": mail_of(&w, &c) }));
+    assert_eq!(mail_state(&w, &c).0, "posted");
+}
+
+#[test]
+fn a_task_at_a_letter_put_off_goes_with_it() {
+    let w = World::new();
+    let d = w.draft(&[("1", "10", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    w.set("iss", ISSUER, json!({ "registration": null }));
+    assert_eq!(write_letters(&w), (0, 1));
+    w.attach(&w.only(letters::HELD), "tasks:Task", json!({}));
+    w.set("iss", ISSUER, json!({ "registration": "VR 1" }));
+    w.on("2027-01-11");
+    assert_eq!(write_letters(&w), (1, 0));
+    assert!(w.all(letters::HELD).is_empty());
 }

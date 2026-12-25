@@ -262,7 +262,7 @@ export class TaxAccount {
 }
 
 /** The module's configuration. Who issues the invoices is `accounting:Issuer`. */
-@ns("invoicing") @iconWeight(50)
+@ns("invoicing") @iconWeight(50) @notClonable
 export class Config extends ModuleConfig {
   /** Reminders are written only when this is on. */
   dunningActive?: boolean;

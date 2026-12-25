@@ -79,3 +79,20 @@ nothing further is written. `NextReminder.heldBecause` says why a claim was pass
 A portion is one order: if the kernel refuses one item, the portion is rolled back and tried again.
 Until that item is put right, the items after it wait as well: in `remind` for their reminder, in `settle`
 also for being reminded again after a payment was taken back. The runs of the schedules show the error.
+
+## Where the user interface offers them
+
+| View or page | Buttons |
+|---|---|
+| `drafts` | issue |
+| `invoices` | copy as draft |
+| `unsent` (invoices to send) | sent today, sent on another day |
+| `toSend` (reminders to send) | sent today, sent on another day, take the reminder back |
+| `reminders` | came back |
+| `upcoming` | agree instalments, invoice came back |
+| `decisions` | remind once more, wait, agree instalments, pursue elsewhere |
+| `plans` | end the plan |
+| page `payments` (clerk) | confirm that payments are booked |
+
+Only through the API so far: `addArticle`, `takeOver`, `resume` and instalments of different amounts.
+The buttons call the operations above; rights are checked there and nowhere else.

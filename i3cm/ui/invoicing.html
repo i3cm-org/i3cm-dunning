@@ -1,0 +1,44 @@
+<template data-aspect="drafts" data-type="invoicing:Invoice">
+  <base-action op="invoicing/issue" params='{"id": "{id}"}' data-confirm-label="invoicing-confirm-issue" confirm="Issue this invoice? It gets its number, is booked and cannot be changed afterwards."><span data-label="issueAction">Issue</span></base-action>
+</template>
+<template data-aspect="invoices" data-type="invoicing:Invoice">
+  <base-action op="invoicing/copyAsDraft" params='{"id": "{id}"}'><span data-label="copyAction">Copy as draft</span></base-action>
+</template>
+<template data-aspect="unsent" data-type="invoicing:Billing">
+  <invoicing-state></invoicing-state>
+  <base-action op="invoicing/markSent" params='{"id": "{id}"}'><span data-label="sentAction">Sent today</span></base-action>
+  <invoicing-form op="markSent" text="sentOn" fields="date:date"></invoicing-form>
+</template>
+<template data-aspect="toSend" data-type="invoicing:Reminder">
+  <invoicing-state></invoicing-state>
+  <base-action op="invoicing/markSent" params='{"id": "{id}"}'><span data-label="sentAction">Sent today</span></base-action>
+  <invoicing-form op="markSent" text="sentOn" fields="date:date"></invoicing-form>
+  <invoicing-form op="withdrawReminder" fields="until:date note?:text"></invoicing-form>
+</template>
+<template data-aspect="reminders" data-type="invoicing:Reminder">
+  <invoicing-state></invoicing-state>
+  <base-action op="invoicing/markReturned" params='{"id": "{id}"}' data-confirm-label="invoicing-confirm-returned" confirm="Did this letter come back? It has to go out again then."><span data-label="returnedAction">Came back</span></base-action>
+</template>
+<template data-aspect="upcoming" data-type="invoicing:NextReminder">
+  <invoicing-state></invoicing-state>
+  <invoicing-form op="agreeInstalments" fields="count:number first:date"></invoicing-form>
+  <base-action op="invoicing/markReturned" params='{"id": "{id}"}' data-confirm-label="invoicing-confirm-returned" confirm="Did this letter come back? It has to go out again then."><span data-label="returnedAction">Invoice came back</span></base-action>
+</template>
+<template data-aspect="decisions" data-type="invoicing:DecisionDue">
+  <invoicing-state></invoicing-state>
+  <base-action op="invoicing/decide" params='{"id": "{id}", "answer": "remind"}'><span data-label="remindAction">Remind once more</span></base-action>
+  <invoicing-form op="decide" text="wait" fixed='{"answer": "wait"}' fields="until:date note:text"></invoicing-form>
+  <invoicing-form op="agreeInstalments" fields="count:number first:date"></invoicing-form>
+  <invoicing-form op="decide" text="outside" fixed='{"answer": "outside"}' fields="note?:text"></invoicing-form>
+</template>
+<template data-aspect="plans" data-type="invoicing:InstalmentPlan">
+  <invoicing-state></invoicing-state>
+  <base-action op="invoicing/endInstalments" params='{"id": "{item}"}' data-confirm-label="invoicing-confirm-end-plan" confirm="End this plan? Dunning goes on where it stood."><span data-label="endAction">End the plan</span></base-action>
+</template>
+<template data-page="invoicing" data-name="payments">
+  <section>
+    <h2 data-label="invoicing-page-payments">Payments booked</h2>
+    <p data-label="invoicing-page-payments-intro">Reminders are written only while somebody confirmed within the last three days that all payments are booked. Confirm it after you have booked the bank statements.</p>
+    <invoicing-form op="confirmPayments" fields="date?:date:through"></invoicing-form>
+  </section>
+</template>

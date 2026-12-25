@@ -1,4 +1,4 @@
-import type { ProfileDef, FilterDef, OperationDef, HookDef, CarrierDef, ScheduleDef } from "@i3cm/lib";
+import type { ProfileDef, FilterDef, OperationDef, HookDef, CarrierDef, ScheduleDef, PageDef } from "@i3cm/lib";
 
 export const module = { name: "invoicing", requires: ["base", "accounting"], version: "0.1.0", minKernel: "0.13.0" };
 export const color = { start: 12 };
@@ -97,4 +97,8 @@ export const hooks: HookDef[] = [
 export const schedules: ScheduleDef[] = [
   { op: "remind", rrule: "FREQ=MINUTELY;INTERVAL=5" },
   { op: "settle", rrule: "FREQ=MINUTELY;INTERVAL=2" },
+];
+/** Where the clerk confirms that the payments are booked. */
+export const pages: PageDef[] = [
+  { name: "payments", level: "work", title: "Payments booked", titleKey: "invoicing-page-payments", requires: { profiles: ["clerk"] } },
 ];

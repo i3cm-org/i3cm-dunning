@@ -16,6 +16,7 @@ pub mod entry;
 pub mod issue;
 pub mod money;
 pub mod plan;
+pub mod run;
 pub mod setup;
 pub mod state;
 
@@ -248,17 +249,6 @@ pub(crate) fn hook_only(params: &Value) -> Result<(), String> {
         "this operation runs only as a hook of the module",
         "Use the module's other operations.",
         json!({}),
-    ))
-}
-
-/// Operations that wait for a function of another module.
-pub fn not_available(what: &str, waits_for: &str) -> Result<Value, String> {
-    Err(error(
-        "invoicing.not_available",
-        409,
-        &format!("{what} is not available yet"),
-        "Wait for a later version of the module.",
-        json!({ "waitsFor": waits_for }),
     ))
 }
 

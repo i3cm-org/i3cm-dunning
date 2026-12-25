@@ -55,6 +55,8 @@ export const filters: Record<string, FilterDef> = {
 };
 export const operations: OperationDef[] = [
   { name: "issue", impersonates: ["system"] },
+  /* finalizes entries of `accounting` with the rights of the caller */
+  { name: "issueWaiting", impersonates: ["system"] },
   /* needs `catalog`; `issue` hands goods to `stock` if that is active */
   { name: "addArticle" },
   /* needs `accounting` 0.8.0; `stock` drops the goods not handed out yet */
@@ -72,8 +74,6 @@ export const operations: OperationDef[] = [
   { name: "resume", impersonates: ["system"] },
   { name: "confirmPayments" },
   { name: "dunningState", impersonates: ["system"], dataSource: true },
-  /* not available yet: it needs a function of `accounting` that is still to come */
-  { name: "startRun" },
   { name: "remind", impersonates: ["system"] },
   { name: "settle", impersonates: ["system"] },
   { name: "reverseFees", impersonates: ["system"] },
@@ -103,8 +103,9 @@ export const schedules: ScheduleDef[] = [
   { op: "settle", rrule: "FREQ=MINUTELY;INTERVAL=2" },
   { op: "reverseFees", rrule: "FREQ=MINUTELY;INTERVAL=5" },
 ];
-/** `entry`: a new invoice. `payments`: the clerk confirms that the payments are booked. */
+/** `entry`: a new invoice. `waiting`: invoices for entries prepared by other modules. `payments`: the clerk confirms that the payments are booked. */
 export const pages: PageDef[] = [
   { name: "entry", level: "work", title: "New invoice", titleKey: "invoicing-page-entry", requires: { profiles: ["author"] } },
+  { name: "waiting", level: "work", title: "Waiting for an invoice", titleKey: "invoicing-page-waiting", requires: { profiles: ["issuer"] } },
   { name: "payments", level: "work", title: "Payments booked", titleKey: "invoicing-page-payments", requires: { profiles: ["clerk"] } },
 ];

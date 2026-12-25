@@ -148,7 +148,8 @@ pub fn cancel(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let own = next_number(sys, &room, &books(sys)?.invoice_prefix, &today)?;
     let booked = sys.call(
         "accounting:reverse",
-        &json!({ "id": entry, "postingDate": today, "documentNumber": own, "reason": format!("{number}: {reason}") }),
+        &json!({ "id": entry, "postingDate": today, "documentNumber": own, "reason": format!("{number}: {reason}"),
+            "issuedBy": host.me() }),
     )?;
     let reversal = booked["reversal"].as_str().unwrap_or_default().to_string();
 

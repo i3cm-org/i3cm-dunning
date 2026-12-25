@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::articles;
 use crate::money::{format_decimal, money, parse_value, times, vat, vat_within};
-use crate::state::{Books, books, debtor_name, group_of, makes_items, year_of};
+use crate::state::{Books, Group, books, debtor_name, group_of, makes_items, year_of};
 use crate::{
     ACCOUNT, DEBTOR, ENTRY, ENTRY_LINE, Host, INVOICE, ISSUER, LINE, TAX_ACCOUNT, dates, day,
     end_of, error, find, first_end, hook_only, int, local, module_room, needs, next_number,
@@ -191,7 +191,7 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
 }
 
 /// The account VAT of a rate is booked on.
-fn tax_account(sys: &dyn Host, rate: i128) -> Result<Option<String>, String> {
+pub(crate) fn tax_account(sys: &dyn Host, rate: i128) -> Result<Option<String>, String> {
     for id in find(sys, TAX_ACCOUNT, None, 500)? {
         let v = sys.get(&id)?;
         if part(&v, TAX_ACCOUNT).is_some_and(|t| parse_value(&t["rate"]) == Ok(rate)) {
@@ -204,6 +204,82 @@ fn tax_account(sys: &dyn Host, rate: i128) -> Result<Option<String>, String> {
 /// The date of a draft as `day` takes it; none means today.
 fn view_date(inv: &Map<String, Value>) -> Value {
     json!({ "date": text(inv, "date") })
+}
+
+/// The recipient of an invoice, and what is missing there or at the issuer (§ 14 UStG).
+pub struct Buyer {
+    pub name: Option<String>,
+    /// Name and address in lines, as they are kept with the invoice.
+    pub address: String,
+    pub group: Group,
+    pub missing: Vec<&'static str>,
+}
+
+/// Reads the issuer and the customer as the module's account.
+pub fn buyer(sys: &dyn Host, customer: Option<&str>) -> Result<Buyer, String> {
+    let mut missing = vec![];
+    let issuer = match find(sys, ISSUER, None, 1)?.first() {
+        Some(i) => sys.get(i)?,
+        None => Value::Null,
+    };
+    let empty = Map::new();
+    let iss = part(&issuer, ISSUER).unwrap_or(&empty);
+    for (k, what) in [
+        ("name", "issuer.name"),
+        ("street", "issuer.street"),
+        ("postcode", "issuer.postcode"),
+        ("city", "issuer.city"),
+    ] {
+        if text(iss, k).is_none() {
+            missing.push(what);
+        }
+    }
+    if text(iss, "vatId").is_none() && text(iss, "taxNumber").is_none() {
+        missing.push("issuer.taxNumber");
+    }
+    let view = match customer {
+        Some(c) => sys.get(c)?,
+        None => Value::Null,
+    };
+    let deb = part(&view, DEBTOR).unwrap_or(&empty);
+    let name = debtor_name(&view);
+    if name.is_none() {
+        missing.push("customer.name");
+    }
+    for (k, what) in [
+        ("street", "customer.street"),
+        ("postcode", "customer.postcode"),
+        ("city", "customer.city"),
+    ] {
+        if text(deb, k).is_none() {
+            missing.push(what);
+        }
+    }
+    let group = group_of(sys, customer.map(|_| &view))?;
+    if group.way == "mail" && text(deb, "email").is_none() {
+        missing.push("customer.email");
+    }
+    let address: Vec<String> = [
+        name.clone(),
+        // from `accounting` 0.7.0 on
+        text(deb, "contactName").map(String::from),
+        text(deb, "street").map(String::from),
+        Some(format!(
+            "{} {}",
+            text(deb, "postcode").unwrap_or(""),
+            text(deb, "city").unwrap_or("")
+        )),
+        text(deb, "country").map(String::from),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    Ok(Buyer {
+        name,
+        address: address.join("\n"),
+        group,
+        missing,
+    })
 }
 
 /// Operation `issue` (`{id, version?}`): give a draft its number, book it and freeze it.
@@ -245,51 +321,11 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = host.system()?;
     let sys = sys.as_ref();
     let set: Books = books(sys)?;
-    let mut missing: Vec<&str> = vec![];
 
-    // the issuer and the customer, § 14 UStG
-    let issuer = match find(sys, ISSUER, None, 1)?.first() {
-        Some(i) => sys.get(i)?,
-        None => Value::Null,
-    };
-    let empty = Map::new();
-    let iss = part(&issuer, ISSUER).unwrap_or(&empty);
-    for (k, what) in [
-        ("name", "issuer.name"),
-        ("street", "issuer.street"),
-        ("postcode", "issuer.postcode"),
-        ("city", "issuer.city"),
-    ] {
-        if text(iss, k).is_none() {
-            missing.push(what);
-        }
-    }
-    if text(iss, "vatId").is_none() && text(iss, "taxNumber").is_none() {
-        missing.push("issuer.taxNumber");
-    }
     let customer = first_end(&view, "customer");
-    let buyer = match &customer {
-        Some(c) => sys.get(c)?,
-        None => Value::Null,
-    };
-    let deb = part(&buyer, DEBTOR).unwrap_or(&empty);
-    let buyer_name = debtor_name(&buyer);
-    if buyer_name.is_none() {
-        missing.push("customer.name");
-    }
-    for (k, what) in [
-        ("street", "customer.street"),
-        ("postcode", "customer.postcode"),
-        ("city", "customer.city"),
-    ] {
-        if text(deb, k).is_none() {
-            missing.push(what);
-        }
-    }
-    let group = group_of(sys, customer.as_ref().map(|_| &buyer))?;
-    if group.way == "mail" && text(deb, "email").is_none() {
-        missing.push("customer.email");
-    }
+    let buyer = buyer(sys, customer.as_deref())?;
+    let mut missing = buyer.missing;
+    let group = buyer.group;
 
     let (start, end) = (text(inv, "serviceStart"), text(inv, "serviceEnd"));
     let service = match (start, end) {
@@ -359,7 +395,7 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
         year,
         set.receivables,
         customer,
-        buyer_name,
+        buyer.name,
         missing.is_empty(),
     ) else {
         return Err(error(
@@ -409,24 +445,9 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
         currency: &currency,
     };
     let (name, mut ops) = entry_ops(&entry, &bookings);
-    let address: Vec<String> = [
-        Some(buyer_name.clone()),
-        // from `accounting` 0.7.0 on
-        text(deb, "contactName").map(String::from),
-        text(deb, "street").map(String::from),
-        Some(format!(
-            "{} {}",
-            text(deb, "postcode").unwrap_or(""),
-            text(deb, "city").unwrap_or("")
-        )),
-        text(deb, "country").map(String::from),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
     ops.push(json!({ "op": "update", "id": id, "types": { INVOICE: {
         "status": "issued", "number": number, "date": date, "dueDate": due, "currency": currency,
-        "buyerText": address.join("\n"), "net": money(sums.net, &currency), "tax": money(sums.tax, &currency),
+        "buyerText": buyer.address, "net": money(sums.net, &currency), "tax": money(sums.tax, &currency),
         "total": money(total, &currency) } } }));
     ops.push(
         json!({ "op": "link", "reference": "invoicing:Invoice.entry", "from": id, "to": name }),

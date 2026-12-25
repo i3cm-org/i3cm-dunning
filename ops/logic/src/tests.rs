@@ -2449,3 +2449,16 @@ fn a_retired_template_puts_its_letters_off() {
     w.run(issue::issue, json!({ "id": d }));
     assert_eq!(write_letters(&w), (0, 1));
 }
+
+#[test]
+fn a_debt_of_ours_is_not_taken_over() {
+    let w = World::new();
+    w.put("owed", OPEN_ITEM, json!({ "dueDate": "2027-01-01", "amount": eur("10.00"), "openAmount": eur("10.00"), "status": "open", "direction": "payable" }));
+    let p = json!({ "id": "owed", "sentOn": "2027-01-02", "number": "A-1" });
+    assert_eq!(
+        w.fails(billing::take_over, p.clone())["error_id"],
+        "invoicing.wrong_state"
+    );
+    w.set("owed", OPEN_ITEM, json!({ "direction": "receivable" }));
+    w.run(billing::take_over, p);
+}

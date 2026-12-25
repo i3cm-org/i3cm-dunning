@@ -249,6 +249,13 @@ pub fn take_over(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let today = sys.today()?;
     day(params, "sentOn", &today)?;
     let it = part(&view, OPEN_ITEM).ok_or_else(|| crate::state::not_an_item(id))?;
+    // from `accounting` 0.11.0 on: what we owe ourselves is never reminded
+    if text(it, "direction") == Some("payable") {
+        return Err(wrong_state(
+            id,
+            "the open item is a debt of ours, not a claim",
+        ));
+    }
     if text(it, "status") == Some("cleared") || it.get("reversed") == Some(&json!(true)) {
         return Err(wrong_state(id, "the open item is settled or cancelled"));
     }

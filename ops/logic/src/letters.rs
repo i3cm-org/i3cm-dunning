@@ -17,7 +17,6 @@ use crate::{
 
 pub const TEMPLATE: &str = "tpl:Template";
 pub const EDITION: &str = "tpl:Edition";
-const TASK: &str = "tasks:Task";
 const RETIRED: &str = "tpl:Retired";
 pub const PAPER: &str = "invoicing:Paper";
 pub const HELD: &str = "invoicing:LetterHeld";
@@ -719,12 +718,15 @@ pub fn letters(host: &dyn Host, _params: &Value) -> Result<Value, String> {
             (Ok(()), hold) => {
                 requested += usize::from(!over);
                 if let Some(h) = hold {
-                    // a task somebody put there has nothing left to ask for, and its marks would keep the
-                    // module from deleting the object
-                    if has(&sys.get(h)?, TASK) {
-                        ops.push(json!({ "op": "detach", "id": h, "type": TASK }));
-                    }
-                    ops.push(json!({ "op": "delete", "id": h }));
+                    // not deleted: a task somebody made about it would refuse that, and with it every run
+                    let end = match part(&view, REMINDER) {
+                        Some(_) => "heldReminder",
+                        None => "heldInvoice",
+                    };
+                    ops.push(json!({ "op": "unlink", "id": h, "end": end }));
+                    ops.push(
+                        json!({ "op": "update", "id": h, "types": { HELD: { "heldOn": null } } }),
+                    );
                 }
             }
             (Err(why), Some(h)) => {

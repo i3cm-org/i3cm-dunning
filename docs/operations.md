@@ -24,7 +24,8 @@ the tenant's time zone.
 | `dunningState` | `id` of an open item | reads the item | where a claim stands, what comes next, and why it is not reminded now |
 
 A block is set by attaching `invoicing:DunningBlock` (`blockReason`, `blockedUntil`) to an open item
-or a person or company.
+or a person or company. To end a block early, set
+`blockedUntil` to yesterday; clerks may not detach it, since the right to do so would reach the whole person.
 
 Issued invoices, cancellations, reminders and the counters of their numbers are kept: deleting one is refused with `invoicing.not_deletable`,
 for administrators too. Drafts may be deleted.
@@ -161,7 +162,8 @@ bank account and payment terms are those of the day the letter is made; the cust
 that of the invoice. `intro` and `closing` are printed as plain text.
 
 A letter that cannot be written, or has no template in force, is put off: `invoicing:LetterHeld` says why, and
-it is tried again the next day (filter `lettersHeld`). A clerk may delete the object to have it tried at once. Invoices issued
+it is tried again the next day (filter `lettersHeld`). A clerk may delete the object to have it tried at once.
+Once the letter is written the note stays, without its day and its letter. Invoices issued
 before this version get their documents too. A reminder that went out or was withdrawn before gets none.
 
 If the drone fails, the document carries the failure of `tpl`; `tpl:steward`, assigned at the room `invoicing`,

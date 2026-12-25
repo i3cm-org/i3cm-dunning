@@ -22,8 +22,9 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["accounting:OpenItem"], room: "accounting" },
     { sign: "+", art: ["create"], types: ["invoicing:InstalmentPlan"], room: "invoicing" },
     { sign: "+", art: ["delete"], types: ["invoicing:LetterHeld"], room: "invoicing" },
-    { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:DunningBlock"], room: "root" },
-    { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Customer"], room: "root" } ] },
+    // no delete: from kernel 0.13.0-beta.1 on it would cover the whole person or company
+    { sign: "+", art: ["read", "write", "create"], types: ["invoicing:DunningBlock"], room: "root" },
+    { sign: "+", art: ["read", "write", "create"], types: ["invoicing:Customer"], room: "root" } ] },
   /** Settings, customer groups and stages. */
   { name: "admin", assign: "person", includes: ["invoicing:reader"], rights: [
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:CustomerGroup", "invoicing:Stage", "invoicing:TaxAccount"], room: "invoicing" },
@@ -38,10 +39,8 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["invoicing:TaxAccount"], room: "invoicing" },
     { sign: "+", art: ["read", "create"], types: ["dms:Document", "invoicing:Paper"], room: "invoicing" },
     { sign: "+", art: ["create"], types: ["tpl:Rendering"], room: "invoicing" },
-    { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:LetterHeld"], room: "invoicing" },
+    { sign: "+", art: ["read", "write", "create"], types: ["invoicing:LetterHeld"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create"], types: ["invoicing:LetterMail"], room: "invoicing" },
-    // a task at a letter put off goes with it
-    { sign: "+", art: ["read", "delete"], types: ["tasks:Task", "tasks:Open", "tasks:Escalation"], room: "invoicing" },
     { sign: "+", art: ["read"], types: ["tpl:Generated"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create"], types: ["tpl:Template", "tpl:Edition"], room: "tpl" },
     { sign: "+", art: ["read"], types: ["tpl:Asset", "tpl:Retired"], room: "tpl" },

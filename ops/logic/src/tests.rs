@@ -563,7 +563,9 @@ impl Host for As<'_> {
                             .is_some_and(|d| d >= today.as_str())
                         && p["checkedOn"].as_str().is_some_and(|d| d < today.as_str())
                 }
-                Some("heldOn < today()") => p["heldOn"].as_str().unwrap() < today.as_str(),
+                Some("heldOn < today()") => {
+                    p["heldOn"].as_str().is_some_and(|d| d < today.as_str())
+                }
                 Some("@invoicing:invoiceUnwritten") => {
                     p["status"] == "issued"
                         && first_end(&v, "papers")
@@ -2459,7 +2461,8 @@ fn a_letter_that_cannot_be_written_waits_and_holds_up_none() {
     }
     w.on("2027-02-08");
     assert_eq!(write_letters(&w), (12, 1));
-    assert_eq!(w.all(letters::HELD).len(), 1);
+    let open = |h: &String| !w.attr(h, letters::HELD, "heldOn").is_null();
+    assert_eq!(w.all(letters::HELD).iter().filter(|h| open(h)).count(), 1);
 }
 
 #[test]
@@ -2781,7 +2784,7 @@ fn a_note_is_closed_by_whoever_posted_the_letter() {
 }
 
 #[test]
-fn a_task_at_a_letter_put_off_goes_with_it() {
+fn a_note_about_a_letter_put_off_is_closed_not_deleted() {
     let w = World::new();
     let d = w.draft(&[("1", "10", "rev0")]);
     w.run(issue::issue, json!({ "id": d }));
@@ -2791,5 +2794,7 @@ fn a_task_at_a_letter_put_off_goes_with_it() {
     w.set("iss", ISSUER, json!({ "registration": "VR 1" }));
     w.on("2027-01-11");
     assert_eq!(write_letters(&w), (1, 0));
-    assert!(w.all(letters::HELD).is_empty());
+    let h = w.only(letters::HELD);
+    assert!(w.attr(&h, letters::HELD, "heldOn").is_null());
+    assert!(first_end(&w.view(&d), "letterHolds").is_none() && has(&w.view(&h), "tasks:Task"));
 }

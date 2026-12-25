@@ -39,11 +39,12 @@ export class LetterMail {
   mailedPaper!: Ref<Paper, "mails">;
 }
 
-/** A letter that cannot be written now, and why. The module tries again the next day. */
+/** A letter that cannot be written now, and why. The module tries again the next day. Once the letter is
+ *  written the note stays, without its day and its letter. */
 @ns("invoicing") @defaultView({ icon: "block.svg" }) @iconWeight(20)
 export class LetterHeld {
   heldReason!: string;
-  @indexed heldOn!: LocalDate;
+  @indexed heldOn?: LocalDate;
   heldInvoice?: Ref<Invoice, "letterHolds">;
   heldReminder?: Ref<Reminder, "letterHolds">;
 }

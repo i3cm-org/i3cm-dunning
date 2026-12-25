@@ -105,7 +105,7 @@ export const schedules: ScheduleDef[] = [
 ];
 /** `entry`: a new invoice. `waiting`: invoices for entries prepared by other modules. `payments`: the clerk confirms that the payments are booked. */
 export const pages: PageDef[] = [
-  { name: "entry", level: "work", title: "New invoice", titleKey: "invoicing-page-entry", requires: { profiles: ["author"] } },
-  { name: "waiting", level: "work", title: "Waiting for an invoice", titleKey: "invoicing-page-waiting", requires: { profiles: ["issuer"] } },
-  { name: "payments", level: "work", title: "Payments booked", titleKey: "invoicing-page-payments", requires: { profiles: ["clerk"] } },
+  { name: "entry", level: "work", title: "New invoice", titleKey: "invoicing-page-entry", icon: "entry.svg", requires: { profiles: ["author"] } },
+  { name: "waiting", level: "work", title: "Waiting for an invoice", titleKey: "invoicing-page-waiting", icon: "waiting.svg", requires: { profiles: ["issuer"] } },
+  { name: "payments", level: "work", title: "Payments booked", titleKey: "invoicing-page-payments", icon: "payments.svg", requires: { profiles: ["clerk"] } },
 ];

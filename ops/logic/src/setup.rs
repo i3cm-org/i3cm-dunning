@@ -8,8 +8,9 @@ use crate::{CONFIG, GROUP, Host, STAGE, config, find, module_room};
 
 /// Lifecycle hook, as the module's account. Leaves alone what exists.
 pub fn setup(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+    let templates = crate::letters::bring_templates(host)?;
     if config(host)?.is_some() {
-        return Ok(json!({ "created": false }));
+        return Ok(json!({ "created": false, "templates": templates }));
     }
     let room = module_room(host)?;
     let mut ops = vec![];
@@ -35,5 +36,5 @@ pub fn setup(host: &dyn Host, _params: &Value) -> Result<Value, String> {
         "dunningActive": false, "invoicePrefix": "R", "reminderPrefix": "M", "smallestAmount": money(100 * crate::money::CENT, "EUR") } } }));
     ops.push(json!({ "op": "link", "reference": "invoicing:Config.defaultGroup", "from": "inv_config", "to": group }));
     host.order(&Value::Array(ops))?;
-    Ok(json!({ "created": true }))
+    Ok(json!({ "created": true, "templates": templates }))
 }

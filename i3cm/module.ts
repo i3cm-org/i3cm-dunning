@@ -1,12 +1,12 @@
 import type { ProfileDef, FilterDef, OperationDef, HookDef, CarrierDef, ScheduleDef, PageDef } from "@i3cm/lib";
 
-export const module = { name: "invoicing", requires: ["base", "accounting"], version: "0.1.0", minKernel: "0.13.0-alpha.3" };
+export const module = { name: "invoicing", requires: ["base", "accounting", "tasks", "dms", "tpl"], version: "0.1.0", minKernel: "0.13.0-alpha.3" };
 export const color = { start: 12 };
 export const rooms: string[] = ["invoicing"];
 export const profiles: ProfileDef[] = [
   /** Reads invoices, reminders and the state of dunning. */
   { name: "reader", assign: "person", rights: [
-    { sign: "+", art: ["read"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage"], room: "invoicing" },
+    { sign: "+", art: ["read"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:Paper", "dms:Document"], room: "invoicing" },
     { sign: "+", art: ["read"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" } ] },
   /** Writes drafts of invoices. */
   { name: "author", assign: "person", includes: ["invoicing:reader"], rights: [
@@ -31,10 +31,15 @@ export const profiles: ProfileDef[] = [
   /** Only for the module's own account: books issued invoices and reminder fees, keeps the state
    *  of dunning and writes reminders. */
   { name: "keeper", assign: "account",
-    selfService: "the module's account books issued invoices and reminder fees, writes reminders and keeps the state of dunning at open items",
+    selfService: "the module's account books issued invoices and reminder fees, writes reminders, asks for the documents of letters, brings its templates and keeps the state of dunning at open items",
     rights: [
     { sign: "+", art: ["read", "write", "create"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:Counter", "invoicing:Config", "base:ModuleConfig"], room: "invoicing" },
     { sign: "+", art: ["read"], types: ["invoicing:TaxAccount"], room: "invoicing" },
+    { sign: "+", art: ["read", "create"], types: ["dms:Document", "invoicing:Paper"], room: "invoicing" },
+    { sign: "+", art: ["create"], types: ["tpl:Rendering"], room: "invoicing" },
+    { sign: "+", art: ["read", "write", "create"], types: ["tpl:Template", "tpl:Edition"], room: "tpl" },
+    { sign: "+", art: ["read"], types: ["tpl:Asset", "tpl:Retired"], room: "tpl" },
+    { sign: "+", art: ["read"], types: ["base:Room"], room: "root" },
     { sign: "+", art: ["freeze"], types: ["invoicing:Invoice"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" },
     { sign: "+", art: ["read"], types: ["accounting:OpenItem", "accounting:Account", "accounting:FiscalYear", "accounting:Issuer", "accounting:PaymentsBooked", "base:ModuleConfig"], room: "accounting" },
@@ -75,6 +80,7 @@ export const operations: OperationDef[] = [
   { name: "dunningState", impersonates: ["system"], dataSource: true },
   { name: "remind", impersonates: ["system"] },
   { name: "settle", impersonates: ["system"] },
+  { name: "letters", impersonates: ["system"] },
   { name: "reverseFees", impersonates: ["system"] },
   { name: "guardInvoice", impersonates: ["system"], hookOnly: true },
   { name: "guardPlan", impersonates: ["system"], hookOnly: true },
@@ -102,6 +108,7 @@ export const hooks: HookDef[] = [
 /** Each run takes a portion; what is left waits for the next one. */
 export const schedules: ScheduleDef[] = [
   { op: "remind", rrule: "FREQ=MINUTELY;INTERVAL=5" },
+  { op: "letters", rrule: "FREQ=MINUTELY" },
   { op: "settle", rrule: "FREQ=MINUTELY;INTERVAL=2" },
   { op: "reverseFees", rrule: "FREQ=MINUTELY;INTERVAL=5" },
 ];

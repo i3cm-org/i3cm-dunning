@@ -4,7 +4,7 @@
 wit_bindgen::generate!({ path: "../wit", world: "module" });
 
 use invoicing_logic::{
-    Host, articles, billing, cancel, dunning, entry, error, issue, plan, run, setup,
+    Host, articles, billing, cancel, dunning, entry, error, issue, letters, plan, run, setup,
 };
 use serde_json::{Value, json};
 use std::borrow::Borrow;
@@ -44,6 +44,9 @@ impl<C: Borrow<Connection>> Host for Kernel<C> {
     }
     fn call(&self, op: &str, params: &Value) -> Result<Value, String> {
         parse(self.0.borrow().call(op, &params.to_string()))
+    }
+    fn upload(&self, data: &[u8]) -> Result<String, String> {
+        self.0.borrow().put_upload(data)
     }
     fn modules(&self) -> Result<Value, String> {
         parse(self.0.borrow().modules())
@@ -87,6 +90,7 @@ impl Guest for Invoicing {
             "guardPlan" => dunning::guard_plan(&host, &p),
             "dunningState" => dunning::dunning_state(&host, &p),
             "remind" => dunning::remind(&host, &p),
+            "letters" => letters::letters(&host, &p),
             "settle" => dunning::settle(&host, &p),
             "setup" => setup::setup(&host, &p),
             "cancel" => cancel::cancel(&host, &p),

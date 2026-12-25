@@ -137,8 +137,26 @@ round. It does not know which rate is the reduced one: choose the account accord
 Issuing writes the VAT of the revenue account at the line of the entry (`taxCategory`, `taxRate`,
 `exemptionReason`), so that a later change of the account leaves the invoice alone.
 
-`accounting:invoiceData` (as of 0.7.0) works VAT out from the net and refuses invoices with end prices
-where that differs by a cent. Booking them works.
+## Letters
+
+Every issued invoice, every cancellation and every reminder gets one document (`dms:Document` with
+`invoicing:Paper`) in the room `invoicing`. The schedule `letters` asks the module `tpl` for it within a
+minute or so, up to 8 per run; a drone of `tpl` makes the PDF. Issuing does not wait for it, so a broken
+template keeps nobody from issuing.
+
+The module brings three templates in German to the room `tpl` when it is activated or upgraded, and finds
+them by their purpose. One that exists is never touched, so authors may publish editions of their own. While
+the template of a purpose is retired, its letters are not made.
+
+| Purpose | For |
+|---|---|
+| `invoicing:invoice` | invoice, with an embedded electronic invoice (Factur-X, EN 16931) |
+| `invoicing:cancellation` | cancellation, the same as a credit note (type 381) that names the invoice |
+| `invoicing:reminder.1` | reminder; `invoicing:reminder.2` and so on for later stages, else the stage before counts |
+
+The data hold `positions` as agreed with the customer, end prices included, and `lines` with the same in net
+prices, as the electronic invoice wants them. The VAT is the one booked. A letter whose data do not fit what was
+booked is not asked for; the answer of `letters` names it under `failed`.
 
 ## When a claim is reminded
 

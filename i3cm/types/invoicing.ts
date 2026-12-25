@@ -1,6 +1,18 @@
 import { ns, defaultView, partOf, indexed, searchable, unique, identifying, requires, requiresAll, iconWeight, Ref, Enum, LocalDate, Money, Int, Decimal, Text } from "@i3cm/lib";
 import { Carrier, Company, ModuleConfig, Person } from "@i3cm/base";
 import { Account, Debtor, JournalEntry, OpenItem } from "@i3cm/accounting";
+import { Document } from "@i3cm/dms";
+
+/**
+ * The document of a letter: an invoice, a cancellation or a reminder. The module attaches it when it
+ * asks `tpl` for the document; each letter is made once and is then shown, sent and printed from it.
+ */
+@ns("invoicing") @requires(Document) @defaultView({ icon: "invoice.svg" }) @iconWeight(20)
+export class Paper {
+  @indexed letterKind!: Enum<"invoice" | "cancellation" | "reminder">;
+  paperInvoice?: Ref<Invoice, "papers">;
+  paperReminder?: Ref<Reminder, "papers">;
+}
 
 /**
  * An invoice with its positions. A draft is changed freely; the operation `issue` gives it its

@@ -53,7 +53,7 @@ round. It does not know which rate is the reduced one: choose the account accord
    customer pays exactly the end prices.
 4. When both kinds share a rate, each is worked out on its own and then added.
 
-`accounting:invoiceData` (0.6.0) works VAT out from the net and refuses invoices with end prices
+`accounting:invoiceData` (as of 0.7.0) works VAT out from the net and refuses invoices with end prices
 where that differs by a cent. Booking them works.
 
 ## When a claim is reminded

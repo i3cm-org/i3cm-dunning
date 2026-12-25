@@ -35,7 +35,8 @@ of the module in an explicit transaction, which holds the counter of the numbers
 
 While the module is not active, nothing keeps an administrator from deleting its objects. Numbers and series
 of deleted objects stay taken, so that no number is given twice. After deleting a `Counter` that way, issuing in
-its series is refused with `value.not_unique`: leave the counters alone.
+its series is refused with `value.not_unique`; numbers go on
+only with another `invoicePrefix` or `reminderPrefix` in the settings.
 
 `dunningState` names the customer only to callers who may read the person or company.
 

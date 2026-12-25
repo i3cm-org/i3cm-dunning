@@ -36,7 +36,8 @@
   #text(7pt)[#(s.name, opt(s, "street"), town(s)).filter(x => x != none and x != "").join(" · ")] \
   #v(1mm)
   #if opt(data, "buyerText") != none { data.buyerText.split("\n").join(linebreak()) } else {
-    lines(b.name, opt(b, "contactName"), opt(b, "street"), town(b))
+    lines(b.name, opt(b, "contactName"), opt(b, "street"), town(b),
+      if opt(b, "country") != opt(s, "country") { opt(b, "country") })
   }
 ])
 #v(68mm)
@@ -59,6 +60,7 @@
 #facts(
   ([Datum], date(inv.date)),
   if opt(b, "number") != none { ([Kundennummer], b.number) },
+  if opt(b, "vatId") != none { ([Ihre USt-IdNr.], b.vatId) },
   if opt(inv, "orderReference") != none { ([Ihr Zeichen], inv.orderReference) },
   if opt(inv, "period") != none {
     ([Leistung], if inv.period.start == inv.period.end [#date(inv.period.start)] else [#date(inv.period.start) – #date(inv.period.end)])

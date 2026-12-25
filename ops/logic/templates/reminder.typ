@@ -30,7 +30,8 @@
   #text(7pt)[#(s.name, opt(s, "street"), town(s)).filter(x => x != none and x != "").join(" · ")] \
   #v(1mm)
   #if opt(data, "buyerText") != none { data.buyerText.split("\n").join(linebreak()) } else {
-    lines(b.name, opt(b, "contactName"), opt(b, "street"), town(b))
+    lines(b.name, opt(b, "contactName"), opt(b, "street"), town(b),
+      if opt(b, "country") != opt(s, "country") { opt(b, "country") })
   }
 ])
 #v(68mm)
@@ -57,6 +58,7 @@ Guten Tag,
 #align(right, table(columns: (auto, 30mm), stroke: none, align: (left, right),
   [Offener Betrag], money(r.openAmount, currency: r.currency),
   ..if r.hasFee { ([Mahngebühr], money(r.fee, currency: r.currency)) },
+  ..if r.hasEarlierFees { ([Frühere Mahngebühren], money(r.earlierFees, currency: r.currency)) },
   table.hline(stroke: 0.6pt),
   [*Zu zahlen*], [*#money(r.total, currency: r.currency)*],
 ))

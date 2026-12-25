@@ -6,7 +6,7 @@ export const rooms: string[] = ["invoicing"];
 export const profiles: ProfileDef[] = [
   /** Reads invoices, reminders and the state of dunning. */
   { name: "reader", assign: "person", rights: [
-    { sign: "+", art: ["read"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:Paper", "dms:Document"], room: "invoicing" },
+    { sign: "+", art: ["read"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:Paper", "invoicing:LetterHeld", "dms:Document"], room: "invoicing" },
     { sign: "+", art: ["read"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" } ] },
   /** Writes drafts of invoices. */
   { name: "author", assign: "person", includes: ["invoicing:reader"], rights: [
@@ -37,8 +37,9 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["invoicing:TaxAccount"], room: "invoicing" },
     { sign: "+", art: ["read", "create"], types: ["dms:Document", "invoicing:Paper"], room: "invoicing" },
     { sign: "+", art: ["create"], types: ["tpl:Rendering"], room: "invoicing" },
+    { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:LetterHeld"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create"], types: ["tpl:Template", "tpl:Edition"], room: "tpl" },
-    { sign: "+", art: ["read"], types: ["tpl:Asset", "tpl:Retired"], room: "tpl" },
+    { sign: "+", art: ["read"], types: ["tpl:Retired"], room: "tpl" },
     { sign: "+", art: ["read"], types: ["base:Room"], room: "root" },
     { sign: "+", art: ["freeze"], types: ["invoicing:Invoice"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" },
@@ -56,6 +57,8 @@ export const filters: Record<string, FilterDef> = {
   unsent: { type: "invoicing:Billing", where: "sentOn.empty() and (reversed.empty() or reversed = false)" },
   held: { type: "invoicing:NextReminder", where: "heldBecause.exists()" },
   feesToReverse: { type: "invoicing:Reminder", where: "feeToReverse = true" },
+  /** Letters that cannot be written now. */
+  lettersHeld: { type: "invoicing:LetterHeld", where: "heldOn.exists()" },
   running: { type: "invoicing:InstalmentPlan", where: "endedOn.empty()" },
 };
 export const operations: OperationDef[] = [

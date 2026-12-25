@@ -144,9 +144,9 @@ Every issued invoice, every cancellation and every reminder gets one document (`
 minute or so, up to 8 per run; a drone of `tpl` makes the PDF. Issuing does not wait for it, so a broken
 template keeps nobody from issuing.
 
-The module brings three templates in German to the room `tpl` when it is activated or upgraded, and finds
-them by their purpose. One that exists is never touched, so authors may publish editions of their own. While
-the template of a purpose is retired, its letters are not made.
+The same schedule brings three templates in German to the room `tpl` and finds them by their purpose. One that
+exists is never touched, so authors may publish editions of their own; one that was deleted comes back, so
+retire a template to stop its letters.
 
 | Purpose | For |
 |---|---|
@@ -155,8 +155,21 @@ the template of a purpose is retired, its letters are not made.
 | `invoicing:reminder.1` | reminder; `invoicing:reminder.2` and so on for later stages, else the stage before counts |
 
 The data hold `positions` as agreed with the customer, end prices included, and `lines` with the same in net
-prices, as the electronic invoice wants them. The VAT is the one booked. A letter whose data do not fit what was
-booked is not asked for; the answer of `letters` names it under `failed`.
+prices, as the electronic invoice wants them. The VAT is the one booked. Issuer,
+bank account and payment terms are those of the day the letter is made; the customer's address in the window is
+that of the invoice. `intro` and `closing` are printed as plain text.
+
+A letter that cannot be written, or has no template in force, is put off: `invoicing:LetterHeld` says why, and
+it is tried again the next day (filter `lettersHeld`). Delete the object to try at once. Invoices issued
+before this version get their documents too. A reminder that went out or was withdrawn before gets none.
+
+If the drone fails, the document carries the failure of `tpl`; `tpl:steward`, assigned at the room `invoicing`,
+sees it. `tpl:retry` uses the same data again. After a discard the empty document stays with its `Paper` and
+no other is made; delete that document and the module asks for a new one.
+
+An electronic invoice needs more than a printed one, so issuing asks for it (`missing`): an identifier of the
+issuer (`sellerId`, `registration` or a VAT ID), the reason at accounts without VAT (`exemptionReason`), the VAT
+IDs of both sides for reverse charge and the issuer's for exports.
 
 ## When a claim is reminded
 

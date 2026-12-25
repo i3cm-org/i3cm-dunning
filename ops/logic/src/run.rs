@@ -102,7 +102,7 @@ fn read(
     }
     let customer = first_end(&view, "debtor");
     let buyer = buyer(sys, customer.as_deref())?;
-    let mut missing = buyer.missing;
+    let mut missing = buyer.missing.clone();
     let subject = text(entry, "text");
     if subject.is_none() {
         missing.push("text");
@@ -163,10 +163,19 @@ fn read(
             if own.is_none() {
                 untaxed.push((l.clone(), v["_version"].clone(), account.clone()));
             }
-            for k in ["taxCategory", "taxRate"] {
+            for k in ["taxCategory", "taxRate", "exemptionReason"] {
                 if let Some(v) = p.get(k).filter(|v| !v.is_null()) {
                     position.insert(k.into(), v.clone());
                 }
+            }
+            // the invoice knows the VAT of a position by its account
+            let vat =
+                |p: &Map<String, Value>| ["taxCategory", "taxRate"].map(|k| p.get(k).cloned());
+            if positions
+                .iter()
+                .any(|(_, p, a)| *a == account && vat(p) != vat(&position))
+            {
+                return no("booking");
             }
             lines.push((amount, account.clone()));
             positions.push((lines.len() as i64, position, account));
@@ -179,6 +188,7 @@ fn read(
         Ok(s) if claims == 1 && !lines.is_empty() => s,
         _ => return no("booking"),
     };
+    missing.extend(buyer.lacks(&found));
     // rates may share an account: what is expected there, and by how much it may differ
     let mut expected: BTreeMap<String, (i128, i128)> = BTreeMap::new();
     for (rate, tax) in &found.taxes {

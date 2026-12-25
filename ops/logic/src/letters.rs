@@ -8,20 +8,22 @@ use std::time::Instant;
 
 use crate::dunning::{BUDGET, PORTION};
 use crate::issue::tax_account;
-use crate::money::{CENT, format_decimal, parse_money, parse_value, times, vat_within};
+use crate::money::{CENT, format_decimal, parse_money, parse_value, times, vat, vat_within};
 use crate::state::{State, debtor_name, group_of};
 use crate::{
-    ACCOUNT, DEBTOR, ENTRY_LINE, Host, INVOICE, ISSUER, LINE, REMINDER, dates, end_of, error, find,
-    first_end, has, int, local, module_only, module_room, part, text,
+    ACCOUNT, DEBTOR, ENTRY_LINE, Host, INVOICE, ISSUER, LINE, OPEN_ITEM, REMINDER, dates, end_of,
+    error, find, first_end, has, int, local, module_only, module_room, part, text,
 };
 
 pub const TEMPLATE: &str = "tpl:Template";
 pub const EDITION: &str = "tpl:Edition";
 pub const PAPER: &str = "invoicing:Paper";
-const NO_INVOICE_PAPER: &str = "status = 'issued' and papers.empty()";
-const NO_REMINDER_PAPER: &str = "sentOn.empty() and withdrawnBecause.empty() and papers.empty()";
-/// Looked at in one run at most; those that cannot be written must not hide the others.
-const LOOKED_AT: usize = 100;
+pub const HELD: &str = "invoicing:LetterHeld";
+const NO_INVOICE_PAPER: &str = "status = 'issued' and papers.empty() and letterHolds.empty()";
+const NO_REMINDER_PAPER: &str =
+    "sentOn.empty() and withdrawnBecause.empty() and papers.empty() and letterHolds.empty()";
+/// Letters put off are looked at once a day.
+const HELD_DUE: &str = "heldOn < today()";
 
 /// The templates the module brings: purpose, name, kind, type, title and file.
 const BROUGHT: [(&str, &str, &str, &str, &str, &str); 3] = [
@@ -95,15 +97,29 @@ pub fn bring_templates(sys: &dyn Host) -> Result<usize, String> {
     Ok(brought)
 }
 
-/// The template in force for a purpose; none if the tenant retired it.
-fn in_force(sys: &dyn Host, purpose: &str) -> Result<Option<String>, String> {
+/// The template in force for a purpose and a type; none if the tenant retired it.
+fn in_force(sys: &dyn Host, purpose: &str, for_type: &str) -> Result<Option<String>, String> {
     for id in find(sys, TEMPLATE, Some(&format!("purpose = '{purpose}'")), 20)? {
         let v = sys.get(&id)?;
-        if !has(&v, "tpl:Retired") && first_end(&v, "current").is_some() {
+        let fits =
+            part(&v, TEMPLATE).is_some_and(|p| text(p, "forType").is_none_or(|t| t == for_type));
+        // `tpl` would refuse, and a refused call takes back the whole run
+        if fits && !has(&v, "tpl:Retired") && first_end(&v, "current").is_some() {
             return Ok(Some(id));
         }
     }
     Ok(None)
+}
+
+/// Text as the electronic invoice takes it: on one line, without control characters, not too long.
+fn plain_text(t: &str, most: usize) -> String {
+    let words: Vec<&str> = t.split_whitespace().collect();
+    words
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(most)
+        .collect()
 }
 
 fn unfit(why: &str) -> String {
@@ -120,7 +136,7 @@ fn unfit(why: &str) -> String {
 fn named(p: &Map<String, Value>, names: &[(&str, &str)]) -> Map<String, Value> {
     names
         .iter()
-        .filter_map(|(from, to)| Some((to.to_string(), json!(text(p, from)?))))
+        .filter_map(|(from, to)| Some((to.to_string(), json!(plain_text(text(p, from)?, 200)))))
         .collect()
 }
 
@@ -265,6 +281,9 @@ fn amounts(sys: &dyn Host, id: &str, view: &Value) -> Result<Value, String> {
         order.push((int(p, "position").unwrap_or(0), p.clone(), rate.clone()));
     }
     order.sort_by_key(|(n, _, _)| *n);
+    if order.len() > 1000 {
+        return Err(unfit("an electronic invoice has at most 1000 positions"));
+    }
     let mut positions = vec![];
     // per position: what the form says, its net amount; per rate the end prices
     let mut lines: Vec<(Value, i128)> = vec![];
@@ -278,7 +297,8 @@ fn amounts(sys: &dyn Host, id: &str, view: &Value) -> Result<Value, String> {
         let amount =
             times(quantity, price).ok_or_else(|| unfit("the amount of a position is too large"))?;
         let gross = p.get("priceIncludesTax") == Some(&json!(true));
-        let what = text(p, "description").unwrap_or("-");
+        let what = plain_text(text(p, "description").unwrap_or("-"), 900);
+        let what = what.as_str();
         let unit = text(p, "unit").unwrap_or("");
         positions.push(json!({ "name": what, "quantity": format_decimal(quantity), "unitName": unit,
             "unitPrice": format_decimal(price), "total": format_decimal(amount), "includesTax": gross,
@@ -327,29 +347,50 @@ fn amounts(sys: &dyn Host, id: &str, view: &Value) -> Result<Value, String> {
     for ((_, _, rate), (_, net)) in order.iter().zip(&lines) {
         *bases.entry(rate.clone()).or_default() += net;
     }
-    // the VAT as booked; rates that share an account cannot be told apart there
-    let mut booked_on: BTreeMap<String, Vec<i128>> = BTreeMap::new();
-    for (_, rate) in bases.keys().filter(|(c, _)| c == "S") {
-        if let Some(a) = tax_account(sys, *rate)? {
-            booked_on.entry(a).or_default().push(*rate);
+    // the VAT worked out as on issue: net prices and end prices each on their own
+    let large = || unfit("the amount is too large");
+    let mut taxes: BTreeMap<Rate, i128> = BTreeMap::new();
+    for (key, base) in &bases {
+        let (mut within, mut net) = (0, *base);
+        for (i, a) in ends.get(key).into_iter().flatten() {
+            within += a;
+            net -= lines[*i].1;
+        }
+        let tax =
+            vat(net, key.1).ok_or_else(large)? + vat_within(within, key.1).ok_or_else(large)?;
+        taxes.insert(key.clone(), tax);
+    }
+    // an entry another module prepared may differ by a cent per rate: what is booked counts. First
+    // where a rate has an account of its own, then anywhere
+    let mut booked_on: BTreeMap<String, Vec<Rate>> = BTreeMap::new();
+    for key in taxes.keys().filter(|(c, _)| c == "S") {
+        if let Some(a) = tax_account(sys, key.1)? {
+            booked_on.entry(a).or_default().push(key.clone());
         }
     }
-    let mut taxes = vec![];
-    let (mut net, mut tax) = (0, 0);
-    for ((category, rate), base) in &bases {
-        let own = booked_on
-            .iter()
-            .find(|(_, rs)| rs.as_slice() == [*rate])
-            .and_then(|(a, _)| others.get(a));
-        let amount = match (category.as_str(), own) {
-            ("S", Some(a)) => *a,
-            ("S", None) => crate::money::vat(*base, *rate).ok_or_else(|| unfit("too large"))?,
-            _ => 0,
-        };
-        net += base;
-        tax += amount;
-        taxes.push(json!({ "category": category, "rate": format_decimal(*rate), "amount": format_decimal(amount) }));
+    let mut moved = vec![];
+    for (account, keys) in &booked_on {
+        if let ([key], Some(booked)) = (keys.as_slice(), others.get(account))
+            && (booked - taxes[key]).abs() <= CENT
+        {
+            taxes.insert(key.clone(), *booked);
+            moved.push(key.clone());
+        }
     }
+    let mut rest = others.values().sum::<i128>() - taxes.values().sum::<i128>();
+    for (key, tax) in taxes.iter_mut().filter(|((c, _), _)| c == "S") {
+        if rest != 0 && !moved.contains(key) {
+            let cent = CENT * rest.signum();
+            *tax += cent;
+            rest -= cent;
+        }
+    }
+    let net: i128 = bases.values().sum();
+    let tax: i128 = taxes.values().sum();
+    let taxes: Vec<Value> = taxes
+        .iter()
+        .map(|((category, rate), amount)| json!({ "category": category, "rate": format_decimal(*rate), "amount": format_decimal(*amount) }))
+        .collect();
     let (total, _) = parse_money(&inv["total"]).map_err(|_| unfit("the total is not valid"))?;
     if net + tax != total {
         return Err(unfit("its positions do not add up to what was booked"));
@@ -468,12 +509,36 @@ fn reminder_data(sys: &dyn Host, view: &Value) -> Result<Value, String> {
     let (open, currency) =
         parse_money(&r["openAmount"]).map_err(|_| unfit("an amount is not valid"))?;
     let (fee, _) = parse_money(&r["fee"]).map_err(|_| unfit("an amount is not valid"))?;
+    // fees of earlier reminders are open items of their own
+    let mut earlier = 0;
+    for l in state
+        .reminders
+        .iter()
+        .filter(|l| !l.withdrawn && l.fee > 0 && Some(l.number.as_str()) != text(r, "number"))
+    {
+        let Some(entry) = first_end(&sys.get(&l.id)?, "feeEntry") else {
+            continue;
+        };
+        for line in end_of(sys, &sys.get(&entry)?, &entry, "lines")? {
+            let Some(fee_item) = first_end(&sys.get(&line)?, "openItem") else {
+                continue;
+            };
+            let v = sys.get(&fee_item)?;
+            if let Some(Ok((open, c))) = part(&v, OPEN_ITEM).map(|p| parse_money(&p["openAmount"]))
+                && c == currency
+            {
+                earlier += open;
+            }
+        }
+    }
     let on = text(r, "createdOn").unwrap_or_default();
     let days = group_of(sys, Some(&customer))?.payment_days;
     out["invoice"] = Value::Object(invoice);
     out["reminder"] = json!({ "number": text(r, "number"), "stage": r["stage"], "date": on,
         "payUntil": dates::add(on, days), "currency": currency, "openAmount": format_decimal(open),
-        "fee": format_decimal(fee), "hasFee": fee >= CENT, "total": format_decimal(open + fee) });
+        "fee": format_decimal(fee), "hasFee": fee >= CENT,
+        "earlierFees": format_decimal(earlier), "hasEarlierFees": earlier >= CENT,
+        "total": format_decimal(open + fee + earlier) });
     Ok(out)
 }
 
@@ -496,64 +561,127 @@ fn request(
     Ok(())
 }
 
-/// Schedule `letters`: ask for the documents still missing. Answers how many were `requested`, and
-/// under `failed` which letters cannot be written and why.
+/// Asks for the document of one letter, or answers why it cannot be written now.
+fn write(sys: &dyn Host, room: &str, id: &str) -> Result<Result<(), String>, String> {
+    let view = sys.get(id)?;
+    let t = if part(&view, REMINDER).is_some() {
+        REMINDER
+    } else {
+        INVOICE
+    };
+    let p = part(&view, t).cloned().unwrap_or_default();
+    let kind = match t {
+        REMINDER => "reminder",
+        _ if text(&p, "kind") == Some("cancellation") => "cancellation",
+        _ => "invoice",
+    };
+    // of a reminder the template of its stage, else of the stage before
+    let purposes: Vec<String> = match kind {
+        "reminder" => (1..=int(&p, "stage").unwrap_or(1).clamp(1, 20))
+            .rev()
+            .map(|s| format!("invoicing:reminder.{s}"))
+            .collect(),
+        _ => vec![format!("invoicing:{kind}")],
+    };
+    let mut template = None;
+    for purpose in &purposes {
+        template = in_force(sys, purpose, t)?;
+        if template.is_some() {
+            break;
+        }
+    }
+    let Some(template) = template else {
+        return Ok(Err("no template in force".into()));
+    };
+    let data = match kind {
+        "reminder" => reminder_data(sys, &view),
+        _ => invoice_data(sys, id, &view),
+    };
+    let data = match data {
+        Ok(data) => data,
+        // an error of this module or of the kernel, as JSON
+        Err(e) => {
+            let why = serde_json::from_str::<Value>(&e).ok();
+            let why = why.as_ref().and_then(|v| v["description"].as_str());
+            return Ok(Err(plain_text(why.unwrap_or(&e), 400)));
+        }
+    };
+    let date = match text(&p, if t == REMINDER { "createdOn" } else { "date" }) {
+        Some(d) => d.to_string(),
+        None => sys.today()?,
+    };
+    request(sys, room, &template, id, kind, data, &date)?;
+    Ok(Ok(()))
+}
+
+/// Schedule `letters`: brings missing templates, then asks for the documents still missing. A letter
+/// that cannot be written now is put off till the next day, with the reason at `LetterHeld`, so that it
+/// holds up no other. Answers how many were `requested` and how many `held`.
 pub fn letters(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     let started = Instant::now();
     let sys = host.system()?;
     let sys = sys.as_ref();
     module_only(host, sys)?;
+    // on its own: an order has ten seconds
+    let brought = bring_templates(sys)?;
+    if brought > 0 {
+        return Ok(json!({ "templates": brought }));
+    }
     let room = module_room(sys)?;
-    let mut requested = 0;
-    let mut failed = vec![];
-    let mut templates: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut template = |purpose: String| -> Result<Option<String>, String> {
-        if let Some(t) = templates.get(&purpose) {
-            return Ok(t.clone());
-        }
-        let t = in_force(sys, &purpose)?;
-        templates.insert(purpose, t.clone());
-        Ok(t)
-    };
-    for (t, which) in [(INVOICE, NO_INVOICE_PAPER), (REMINDER, NO_REMINDER_PAPER)] {
-        for id in find(sys, t, Some(which), LOOKED_AT)? {
-            if requested >= PORTION || started.elapsed() >= BUDGET {
-                return Ok(json!({ "requested": requested, "failed": failed }));
-            }
-            let view = sys.get(&id)?;
-            let p = part(&view, t).cloned().unwrap_or_default();
-            let kind = match t {
-                REMINDER => "reminder",
-                _ if text(&p, "kind") == Some("cancellation") => "cancellation",
-                _ => "invoice",
-            };
-            // of a reminder the template of its stage, else of the stage before
-            let mut found = None;
-            if kind == "reminder" {
-                for stage in (1..=int(&p, "stage").unwrap_or(1).clamp(1, 20)).rev() {
-                    found = template(format!("invoicing:reminder.{stage}"))?;
-                    if found.is_some() {
-                        break;
-                    }
-                }
-            } else {
-                found = template(format!("invoicing:{kind}"))?;
-            }
-            let Some(found) = found else { continue };
-            let data = match kind {
-                "reminder" => reminder_data(sys, &view),
-                _ => invoice_data(sys, &id, &view),
-            };
-            let date = text(&p, if t == REMINDER { "createdOn" } else { "date" })
-                .map_or(sys.today()?, String::from);
-            match data {
-                Ok(data) => {
-                    request(sys, &room, &found, &id, kind, data, &date)?;
-                    requested += 1;
-                }
-                Err(e) => failed.push(json!({ "id": id, "error": e })),
-            }
+    let today = sys.today()?;
+    // in turn, so that none of the three waits for the others
+    let mut kinds: [Vec<(String, Option<String>)>; 3] = Default::default();
+    for (i, (t, which)) in [(INVOICE, NO_INVOICE_PAPER), (REMINDER, NO_REMINDER_PAPER)]
+        .into_iter()
+        .enumerate()
+    {
+        let found = find(sys, t, Some(which), PORTION)?;
+        kinds[i] = found.into_iter().map(|id| (id, None)).collect();
+    }
+    for hold in find(sys, HELD, Some(HELD_DUE), PORTION)? {
+        let v = sys.get(&hold)?;
+        if let Some(id) = first_end(&v, "heldInvoice").or(first_end(&v, "heldReminder")) {
+            kinds[2].push((id, Some(hold)));
         }
     }
-    Ok(json!({ "requested": requested, "failed": failed }))
+    let mut work = vec![];
+    for i in 0..PORTION {
+        work.extend(kinds.iter().filter_map(|k| k.get(i).cloned()));
+    }
+    let (mut requested, mut held) = (0, 0);
+    for (i, (id, hold)) in work.iter().enumerate() {
+        if i > 0 && (requested + held >= PORTION || started.elapsed() >= BUDGET) {
+            break;
+        }
+        let view = sys.get(id)?;
+        // taken back or sent meanwhile
+        let over = part(&view, REMINDER)
+            .is_some_and(|p| text(p, "withdrawnBecause").or(text(p, "sentOn")).is_some());
+        let mut ops = vec![];
+        let out = if over { Ok(()) } else { write(sys, &room, id)? };
+        match (out, hold) {
+            (Ok(()), hold) => {
+                requested += usize::from(!over);
+                ops.extend(hold.iter().map(|h| json!({ "op": "delete", "id": h })));
+            }
+            (Err(why), Some(h)) => {
+                held += 1;
+                ops.push(json!({ "op": "update", "id": h, "types": { HELD: { "heldReason": why, "heldOn": today } } }));
+            }
+            (Err(why), None) => {
+                held += 1;
+                let name = local("held", id);
+                let end = match part(&view, REMINDER) {
+                    Some(_) => "invoicing:LetterHeld.heldReminder",
+                    None => "invoicing:LetterHeld.heldInvoice",
+                };
+                ops.push(json!({ "op": "create", "ref": name, "room": room, "types": { HELD: { "heldReason": why, "heldOn": today } } }));
+                ops.push(json!({ "op": "link", "reference": end, "from": name, "to": id }));
+            }
+        }
+        if !ops.is_empty() {
+            sys.order(&Value::Array(ops))?;
+        }
+    }
+    Ok(json!({ "requested": requested, "held": held }))
 }

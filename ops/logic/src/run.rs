@@ -1,0 +1,222 @@
+//! Issuing invoices for journal entries that another module prepared and marked as waiting for one,
+//! such as the fees of a club. The entry is numbered and finalized with the caller's rights, so nobody
+//! books here what they could not book in `accounting`.
+
+use serde_json::{Map, Value, json};
+use std::time::Instant;
+
+use crate::dunning::{BUDGET, PORTION};
+use crate::issue::{Sums, buyer, sums};
+use crate::money::{CENT, format_decimal, money, parse_money};
+use crate::state::books;
+use crate::{
+    ACCOUNT, ENTRY, ENTRY_LINE, Host, INVOICE, LINE, dates, day, end_of, error, first_end, local,
+    module_room, next_number, not_allowed, part, text,
+};
+
+/// Most entries named in one call.
+const MOST: usize = 200;
+
+/// What the invoice of a waiting entry says, read from the entry.
+struct Waiting {
+    version: Value,
+    customer: String,
+    buyer_text: String,
+    subject: String,
+    service: (String, String),
+    due: String,
+    currency: String,
+    /// Net amount and revenue account per position.
+    lines: Vec<(i128, String)>,
+    sums: Sums,
+    total: i128,
+}
+
+/// Operation `issueWaiting` (`{ids, date?}`): issue the invoices of waiting journal entries, as many as
+/// one order allows. Answers what was `issued`, what was `skipped` and why, and what is `left`.
+pub fn issue_waiting(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let started = Instant::now();
+    let mut ids: Vec<&str> = vec![];
+    for id in params["ids"].as_array().into_iter().flatten() {
+        if let Some(id) = id.as_str().filter(|id| !ids.contains(id)) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() || ids.len() > MOST {
+        return Err(error(
+            "invoicing.missing_parameter",
+            400,
+            "the operation needs `ids`, 1 to 200 of them",
+            "Pass the IDs of journal entries that wait for their invoice.",
+            json!({ "parameter": "ids" }),
+        ));
+    }
+    let sys = host.system()?;
+    let sys = sys.as_ref();
+    let room = module_room(sys)?;
+    if !host.may(&room, &format!("freeze@{INVOICE}"))? {
+        return Err(not_allowed("issue invoices"));
+    }
+    let date = day(params, "date", &sys.today()?)?;
+    let prefix = books(sys)?.invoice_prefix;
+    let (mut issued, mut skipped, mut left) = (vec![], vec![], vec![]);
+    for (i, id) in ids.into_iter().enumerate() {
+        if i > 0 && (issued.len() == PORTION || started.elapsed() >= BUDGET) {
+            left.push(id);
+            continue;
+        }
+        match read(host, sys, id, &date)? {
+            Err(why) => skipped.push(json!({ "id": id, "why": why })),
+            Ok(w) => {
+                let number = next_number(sys, &room, &prefix, &date)?;
+                let invoice = write(host, sys, &room, id, &w, &number, &date)?;
+                issued.push(json!({ "id": id, "invoice": invoice, "number": number }));
+            }
+        }
+    }
+    Ok(json!({ "issued": issued, "skipped": skipped, "left": left }))
+}
+
+/// The invoice an entry waits for, or what is in the way.
+fn read(
+    host: &dyn Host,
+    sys: &dyn Host,
+    id: &str,
+    date: &str,
+) -> Result<Result<Waiting, Vec<&'static str>>, String> {
+    let no = |why: &'static str| Ok(Err(vec![why]));
+    let Ok(view) = host.get(id) else {
+        return no("unreadable");
+    };
+    let Some(entry) = part(&view, ENTRY) else {
+        return no("unreadable");
+    };
+    if text(entry, "status") != Some("draft") || text(entry, "invoiceState") != Some("pending") {
+        return no("notWaiting");
+    }
+    if !host.may(id, "write")? {
+        return no("notAllowed");
+    }
+    let customer = first_end(&view, "debtor");
+    let buyer = buyer(sys, customer.as_deref())?;
+    let mut missing = buyer.missing;
+    let subject = text(entry, "text");
+    if subject.is_none() {
+        missing.push("text");
+    }
+    let service = text(entry, "serviceStart").or(text(entry, "serviceEnd"));
+    if service.is_none() {
+        missing.push("serviceStart");
+    }
+    let (mut claims, mut total, mut other, mut currency) = (0, 0, 0, None);
+    let mut lines = vec![];
+    for l in end_of(host, &view, id, "lines")? {
+        let v = host.get(&l)?;
+        let (Some(p), Some(account)) = (part(&v, ENTRY_LINE), first_end(&v, "account")) else {
+            return no("booking");
+        };
+        let Ok((amount, c)) = parse_money(&p["amount"]) else {
+            return no("booking");
+        };
+        if currency.get_or_insert_with(|| c.clone()) != &c {
+            return no("booking");
+        }
+        let av = sys.get(&account)?;
+        let ledger = part(&av, ACCOUNT);
+        if text(p, "side") == Some("debit") {
+            claims += 1;
+            total += amount;
+            if ledger.is_none_or(|a| a.get("openItems") != Some(&json!(true))) {
+                return no("booking");
+            }
+        } else if ledger.and_then(|a| text(a, "kind")) == Some("revenue") {
+            lines.push((amount, account));
+        } else {
+            other += amount;
+        }
+    }
+    let positions: Vec<(i64, Map<String, Value>, String)> = lines
+        .iter()
+        .zip(1..)
+        .map(|((amount, account), n)| {
+            let mut p = Map::new();
+            p.insert("quantity".into(), json!("1"));
+            p.insert("unitPrice".into(), json!(format_decimal(*amount)));
+            (n, p, account.clone())
+        })
+        .collect();
+    // the invoice says the VAT that is booked; worked out from the net it may differ by a cent per rate
+    let mut found = match sums(sys, &positions) {
+        Ok(s) if claims == 1 && !lines.is_empty() => s,
+        _ => return no("booking"),
+    };
+    if (found.tax - other).abs() > CENT * found.taxes.len() as i128 || found.net + other != total {
+        return no("booking");
+    }
+    found.tax = other;
+    let (Some(customer), Some(subject), Some(first), true) =
+        (customer, subject, service, missing.is_empty())
+    else {
+        missing.sort_unstable();
+        return Ok(Err(missing));
+    };
+    let last = text(entry, "serviceEnd").unwrap_or(first);
+    let due = dates::add(date, buyer.group.payment_days);
+    Ok(Ok(Waiting {
+        version: view["_version"].clone(),
+        customer,
+        buyer_text: buyer.address,
+        subject: subject.to_string(),
+        service: (first.to_string(), last.to_string()),
+        // a later day the other module gave stays
+        due: text(entry, "dueDate")
+            .filter(|d| *d > due.as_str())
+            .map_or(due.clone(), String::from),
+        currency: currency.unwrap_or_default(),
+        lines,
+        sums: found,
+        total,
+    }))
+}
+
+/// The invoice as the module's account, then number and finalizing of the entry as the caller; answers
+/// the ID of the invoice. `accounting` then makes the open item, whose hook finds the invoice.
+fn write(
+    host: &dyn Host,
+    sys: &dyn Host,
+    room: &str,
+    entry: &str,
+    w: &Waiting,
+    number: &str,
+    date: &str,
+) -> Result<Value, String> {
+    let name = local("waiting", entry);
+    let mut ops = vec![
+        json!({ "op": "create", "ref": name, "room": room, "types": { INVOICE: {
+            "kind": "invoice", "status": "issued", "number": number, "date": date, "dueDate": w.due,
+            "serviceStart": w.service.0, "serviceEnd": w.service.1, "subject": w.subject,
+            "currency": w.currency, "buyerText": w.buyer_text, "net": money(w.sums.net, &w.currency),
+            "tax": money(w.sums.tax, &w.currency), "total": money(w.total, &w.currency) } } }),
+        json!({ "op": "link", "reference": "invoicing:Invoice.customer", "from": name, "to": w.customer }),
+        json!({ "op": "link", "reference": "invoicing:Invoice.entry", "from": name, "to": entry }),
+        json!({ "op": "link", "reference": "invoicing:Invoice.issuedBy", "from": name, "to": host.me() }),
+    ];
+    for (i, (amount, account)) in w.lines.iter().enumerate() {
+        let line = format!("{name}_{i}");
+        ops.push(
+            json!({ "op": "create", "ref": line, "room": room, "types": { LINE: {
+            "position": i + 1, "description": w.subject, "quantity": "1",
+            "unitPrice": format_decimal(*amount) } } }),
+        );
+        ops.push(json!({ "op": "link", "reference": "invoicing:Line.invoice", "from": line, "to": name }));
+        ops.push(json!({ "op": "link", "reference": "invoicing:Line.account", "from": line, "to": account }));
+    }
+    ops.push(json!({ "op": "freeze", "id": name }));
+    let done = sys.order(&Value::Array(ops))?;
+    host.order(
+        &json!({ "ops": [{ "op": "update", "id": entry, "types": { ENTRY: {
+        "documentNumber": number, "documentDate": date, "dueDate": w.due, "invoiceState": "issued",
+        "status": "finalized" } } }], "expectVersions": { entry: w.version } }),
+    )?;
+    Ok(done[&name].clone())
+}

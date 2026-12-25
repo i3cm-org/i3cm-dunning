@@ -6,6 +6,7 @@ the tenant's time zone.
 | Operation | Parameters | Profile | What it does |
 |---|---|---|---|
 | `issue` | `id` of a draft, `version`? | `issuer` | numbers, books and freezes the invoice; with `version` (the `_version` read) only if nobody changed the draft since |
+| `issueWaiting` | `ids` of journal entries, `date`? | `issuer` | issues the invoices of prepared entries; see [Prepared entries](#prepared-entries) |
 | `addArticle` | `id` of a draft, `article`, `quantity`, `account` | `author` | needs `catalog` and its profile `reader`: a new position with text, unit and price of an article |
 | `writeDraft` | `id`?, `version`?, `customer` (for a new one), `subject`?, `serviceStart`?, `serviceEnd`?, `date`?, `dueDate`?, `orderReference`?, `intro`?, `closing`?, `lines: [{id?, description, quantity, unit?, unitPrice, priceIncludesTax?, account}]` | `author` | writes a new draft or changes one, with all its positions; `lines` is the whole list, what is left out is deleted |
 | `preview` | `lines` as above | `author` | what the positions add up to; writes nothing |
@@ -29,6 +30,28 @@ or a person or company.
 may refuse one of them with `integrity.not_unique`: call it again, no number is lost.
 
 `dunningState` names the customer only to callers who may read the person or company.
+
+## Prepared entries
+
+Another module may prepare a draft in `accounting` and mark it with `invoiceState: pending`; it does not
+need this module for that. `issueWaiting` then writes the invoice from the entry, sets `documentNumber`,
+`documentDate`, `dueDate` and `invoiceState: issued`, and finalizes the entry, all in one order. The entry is
+written with the caller's rights: besides `issuer` they need a desk of `accounting` with the entry, or
+`accounting:chief`. Posting date, fiscal year, text and lines stay as they were prepared.
+
+- Each credit line on a revenue account becomes a position with the text of the entry. The other
+  credit lines have to be the VAT on them, up to a cent per rate; the invoice shows what is booked.
+- The invoice is due after the payment period of the customer group, or on the entry's `dueDate` if
+  that is later.
+- One call issues up to 8 invoices and stops after three seconds. It answers `issued`
+  (`[{id, invoice, number}]`), `skipped` (`[{id, why}]`) and `left`: call again with those.
+- If `accounting` or the kernel refuses an entry, the call fails and nothing of it is written. Call it with
+  each entry alone to find the one; the page `waiting` does that.
+
+`why` lists reasons. `notWaiting`: the entry is finalized or not marked. `notAllowed`, `unreadable`: rights are
+missing. `booking`: not exactly one debit line on an account with open items, no revenue, or amounts
+that do not fit. Everything else names what is missing: `text`, `serviceStart` (`serviceEnd` will do), or
+fields of `customer` and `issuer` as `issue` does. A skipped entry goes on waiting.
 
 ## Cancelling
 
@@ -128,6 +151,7 @@ a fee `accounting` refuses to book back. The runs of the schedules show the erro
 | View or page | Buttons |
 |---|---|
 | page `entry` (author) | a new invoice: customer, dates, positions; the sums while typing |
+| page `waiting` (issuer) | issue the invoices of prepared entries: choose, invoice date, progress, reasons |
 | `drafts` | the same editor at the draft; issue, once everything is saved |
 | `invoices` | copy as draft, cancel |
 | `unsent` (invoices to send) | sent today, sent on another day |

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { blank, countable, decimal, customerLabel, emptyRow, lines, shown } from "../i3cm/ui/draft.ts";
+import { issueAll } from "../i3cm/ui/batch.ts";
 import { parseFields, readFields } from "../i3cm/ui/fields.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -36,6 +37,11 @@ test("every form and button of the templates has its texts in both languages", (
   for (const [, aspect, body] of html.matchAll(/<template data-aspect="(\w+)"[^>]*>([\s\S]*?)<\/template>/g))
     for (const [, key] of body.matchAll(/data-label="(?!invoicing-)(\w+)"/g)) keys.add(`invoicing-${aspect}--label-${key}`);
   for (const [, key] of read("i3cm/ui/editor.ts").matchAll(/this\.text\("(\w+)"\)/g)) keys.add(`invoicing-editor-${key}`);
+  for (const [, key] of read("i3cm/ui/waiting.ts").matchAll(/this\.text\("(\w+)"\)/g)) keys.add(`invoicing-waiting-${key}`);
+  for (const h of ["number", "text", "customer", "date", "amount", "result"]) keys.add(`invoicing-waiting-${h}`);
+  const reasons = [...read("ops/logic/src/run.rs").matchAll(/(?:no|push)\("(\w+)"\)/g), ...read("ops/logic/src/issue.rs").matchAll(/"((?:issuer|customer)\.\w+)"/g)];
+  assert.ok(reasons.length > 12);
+  for (const [, why] of reasons) keys.add(`invoicing-waiting-why-${why.replace(".", "-")}`);
   for (const lang of ["de", "en"]) {
     const ftl = read(`i3cm/i18n/${lang}.ftl`);
     for (const key of keys) assert.match(ftl, new RegExp(`^${key} = .`, "m"), `${lang}: ${key}`);
@@ -64,4 +70,25 @@ test("customers are named as on their invoices, with what tells them apart", () 
   assert.equal(customerLabel({ number: "7", city: "Berlin" }, { firstName: "Erika", lastName: "Muster" }, {}), "Erika Muster (7, Berlin)");
   assert.equal(customerLabel({ name: "Household" }, { lastName: "Muster" }, {}), "Household");
   assert.equal(customerLabel({ city: "Berlin" }, {}, { name: "Acme" }), "Acme (Berlin)");
+});
+
+test("one bad entry does not stop the others, any other error ends the run", async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => `e${i}`);
+  const run = async (bad, status) => {
+    const [done, failed] = [[], []];
+    const call = async (some) => {
+      if (some.includes(bad)) throw Object.assign(new Error("no"), { status });
+      const [now, left] = [some.slice(0, 5), some.slice(5)];
+      return { issued: now.map((id) => ({ id, number: "R" })), skipped: [], left };
+    };
+    await issueAll(ids, call, { answer: (a) => done.push(...a.issued.map((x) => x.id)), failed: (id) => failed.push(id), going: () => done.length < 100 });
+    return { done, failed };
+  };
+  const { done, failed } = await run("e9", 409);
+  assert.deepEqual(failed, ["e9"]);
+  assert.deepEqual([...done].sort(), ids.filter((i) => i !== "e9").sort());
+  await assert.rejects(run("e9", 500));
+  let asked = 0;
+  await issueAll(ids, async (some) => ({ issued: [], skipped: some.map((id) => ({ id, why: [] })), left: [] }), { answer: () => { asked += 1; }, failed: () => {}, going: () => asked < 1 });
+  assert.equal(asked, 1);
 });

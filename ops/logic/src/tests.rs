@@ -400,6 +400,10 @@ impl Host for As<'_> {
                     writable(&id);
                     for (t, values) in op["types"].as_object().unwrap() {
                         w.set(&id, t, values.clone());
+                        if t == ENTRY && values["status"] == "finalized" {
+                            assert!(!self.1, "a prepared entry is finalized by the caller");
+                            entries.push(id.clone());
+                        }
                     }
                 }
                 "attach" => w.attach(
@@ -481,9 +485,10 @@ impl Host for As<'_> {
         }
         Ok(Value::Object(names))
     }
-    fn may(&self, _id: &str, art: &str) -> Result<bool, String> {
+    fn may(&self, id: &str, art: &str) -> Result<bool, String> {
         Ok(match art {
-            "freeze" => self.0.issuer.get(),
+            "freeze" | "freeze@invoicing:Invoice" => self.0.issuer.get(),
+            "write" => id != "elsewhere",
             "create@invoicing:PaymentsMark" => self.0.clerk.get(),
             other => panic!("may {other}"),
         })
@@ -1878,4 +1883,128 @@ fn a_claim_taken_over_under_an_invoice_keeps_it_from_being_cancelled() {
         )["error_id"],
         "invoicing.wrong_state"
     );
+}
+
+impl World {
+    /// A draft another module prepared: a claim of `total` and credit lines.
+    fn waiting(&self, id: &str, total: &str, credits: &[(&str, &str)]) {
+        self.put(id, ENTRY, json!({ "status": "draft", "invoiceState": "pending", "documentNumber": id,
+            "documentDate": "2027-01-02", "postingDate": "2027-01-02", "text": "Fee 2027", "serviceStart": "2027-01-01", "serviceEnd": "2027-12-31" }));
+        self.link("accounting:JournalEntry.debtor", id, "erika");
+        let all = [(total, "recv", "debit")]
+            .into_iter()
+            .chain(credits.iter().map(|(v, a)| (*v, *a, "credit")));
+        for (i, (v, a, side)) in all.enumerate() {
+            let l = format!("{id}_{i}");
+            self.put(&l, ENTRY_LINE, json!({ "side": side, "amount": eur(v) }));
+            self.link("accounting:JournalLine.entry", &l, id);
+            self.link("accounting:JournalLine.account", &l, a);
+        }
+    }
+}
+
+#[test]
+fn prepared_entries_get_their_invoices() {
+    let w = World::new();
+    w.waiting("fee", "120.00", &[("120.00", "rev0")]);
+    // an end price of 15.00 is booked with 2.39 VAT; from the net it would be 2.40
+    w.waiting("shirt", "15.00", &[("12.61", "rev19"), ("2.39", "vat19")]);
+    w.set("shirt", ENTRY, json!({ "dueDate": "2027-03-31" }));
+    let out = w.run(
+        run::issue_waiting,
+        json!({ "ids": ["fee", "shirt", "fee"], "date": "2027-01-09" }),
+    );
+    assert_eq!(out["issued"].as_array().unwrap().len(), 2, "{out}");
+    let invoice = out["issued"][0]["invoice"].as_str().unwrap();
+    let v = w.view(invoice);
+    assert_eq!(v["frozen"], true);
+    for (k, x) in [
+        ("number", json!("R-2027-0001")),
+        ("status", json!("issued")),
+        ("date", json!("2027-01-09")),
+        ("dueDate", json!("2027-01-23")),
+        ("subject", json!("Fee 2027")),
+        ("serviceEnd", json!("2027-12-31")),
+        ("total", eur("120.00")),
+    ] {
+        assert_eq!(part(&v, INVOICE).unwrap()[k], x, "{k}");
+    }
+    for (k, x) in [
+        ("documentNumber", "R-2027-0001"),
+        ("documentDate", "2027-01-09"),
+        ("postingDate", "2027-01-02"),
+        ("dueDate", "2027-01-23"),
+        ("invoiceState", "issued"),
+        ("status", "finalized"),
+    ] {
+        assert_eq!(w.attr("fee", ENTRY, k), x, "{k}");
+    }
+    let item = w.billing_of(invoice);
+    assert!(has(&w.view(&item), DISPATCHING));
+    let shirt = out["issued"][1]["invoice"].as_str().unwrap();
+    assert_eq!(w.attr(shirt, INVOICE, "tax"), eur("2.39"));
+    assert_eq!(w.attr(shirt, INVOICE, "net"), eur("12.61"));
+    assert_eq!(w.attr(shirt, INVOICE, "dueDate"), "2027-03-31");
+    let again = w.run(run::issue_waiting, json!({ "ids": ["fee"] }));
+    assert_eq!(again["skipped"][0]["why"], json!(["notWaiting"]));
+}
+
+#[test]
+fn a_prepared_entry_that_does_not_fit_goes_on_waiting() {
+    let w = World::new();
+    w.waiting("elsewhere", "1.00", &[("1.00", "rev0")]);
+    w.waiting("tax", "15.00", &[("12.50", "rev19"), ("2.50", "vat19")]);
+    w.waiting("norevenue", "5.00", &[("5.00", "vat19")]);
+    w.waiting("bare", "5.00", &[("5.00", "rev0")]);
+    w.set(
+        "bare",
+        ENTRY,
+        json!({ "text": null, "serviceStart": null, "serviceEnd": null }),
+    );
+    w.set("erika", DEBTOR, json!({ "city": null }));
+    let before = w.objects.borrow().clone();
+    let out = w.run(
+        run::issue_waiting,
+        json!({ "ids": ["elsewhere", "tax", "norevenue", "gone", "bare"] }),
+    );
+    let why: Vec<&Value> = out["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["why"])
+        .collect();
+    assert_eq!(
+        json!(why),
+        json!([
+            ["notAllowed"],
+            ["booking"],
+            ["booking"],
+            ["unreadable"],
+            ["customer.city", "serviceStart", "text"]
+        ])
+    );
+    assert_eq!(before, *w.objects.borrow());
+    w.issuer.set(false);
+    assert_eq!(
+        w.fails(run::issue_waiting, json!({ "ids": ["tax"] }))["error_id"],
+        "invoicing.not_allowed"
+    );
+    assert_eq!(
+        w.fails(run::issue_waiting, json!({}))["error_id"],
+        "invoicing.missing_parameter"
+    );
+}
+
+#[test]
+fn many_prepared_entries_are_issued_in_portions() {
+    let w = World::new();
+    let ids: Vec<String> = (0..11).map(|i| format!("fee{i:02}")).collect();
+    for id in &ids {
+        w.waiting(id, "10.00", &[("10.00", "rev0")]);
+    }
+    let out = w.run(run::issue_waiting, json!({ "ids": ids }));
+    assert_eq!(out["issued"].as_array().unwrap().len(), 8);
+    assert_eq!(out["left"], json!(ids[8..]));
+    let out = w.run(run::issue_waiting, json!({ "ids": out["left"] }));
+    assert_eq!(out["issued"][2]["number"], "R-2027-0011");
 }

@@ -20,7 +20,7 @@ the tenant's time zone.
 | `dunningState` | `id` of an open item | reads the item | where a claim stands, what comes next, and why it is not reminded now |
 
 A block is set by attaching `invoicing:DunningBlock` (`blockReason`, `blockedUntil`) to an open item
-or a person.
+or a person or company.
 
 `issue` refuses invoice dates in the future. When two invoices are issued at the same moment, the kernel
 may refuse one of them with `integrity.not_unique`: call it again, no number is lost.

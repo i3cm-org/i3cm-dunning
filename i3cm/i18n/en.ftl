@@ -277,3 +277,4 @@ invoicing-form-cancelInvoice = Cancel the invoice
 invoicing-form-send = Done. The invoice had gone out already: send the customer the cancellation as well.
 invoicing-field-reason = Reason
 invoicing-field-fees = Take back reminder fees as well
+invoicing-form-seen = Understood

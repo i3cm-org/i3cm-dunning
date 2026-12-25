@@ -277,3 +277,4 @@ invoicing-form-cancelInvoice = Stornieren
 invoicing-form-send = Erledigt. Die Rechnung war schon verschickt: Schicke dem Kunden auch die Stornorechnung.
 invoicing-field-reason = Grund
 invoicing-field-fees = Mahngebühren mit stornieren
+invoicing-form-seen = Verstanden

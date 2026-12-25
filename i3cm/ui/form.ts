@@ -21,9 +21,16 @@ export class FormElement extends I3cmElement {
     this.closed();
   }
 
-  private closed(done?: "done" | "send"): void {
-    const note = done ? [el("span", { role: "status" }, ` ${this.t(`invoicing-form-${done}`)}`)] : [];
+  private closed(done = false): void {
+    const note = done ? [el("span", { role: "status" }, ` ${this.t("invoicing-form-done")}`)] : [];
     this.replaceChildren(el("fluent-button", { size: "small", appearance: "outline", onclick: () => this.opened() }, this.label()), ...note);
+  }
+
+  /** The view is read again only after this was seen: it would be gone at once. */
+  private told(): void {
+    const seen = el("button", { type: "button", onclick: () => this.changed() }, this.t("invoicing-form-seen"));
+    this.replaceChildren(el("p", { role: "status" }, this.t("invoicing-form-send")), seen);
+    seen.focus();
   }
 
   private label(): string {
@@ -63,7 +70,8 @@ export class FormElement extends I3cmElement {
         });
         // a cancellation of an invoice that went out has to go out as well
         const { send: letter } = (await answer.json()) as { send?: boolean };
-        this.closed(letter === true ? "send" : "done");
+        if (letter === true) return this.told();
+        this.closed(true);
         this.changed();
       } catch (e) {
         const err = e as { description?: string | null; hint?: string | null; message?: string };

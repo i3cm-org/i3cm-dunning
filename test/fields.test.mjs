@@ -26,7 +26,7 @@ test("parameters: numbers are numbers, empty optional inputs are left out, empty
 
 test("every form and button of the templates has its texts in both languages", () => {
   const html = read("i3cm/ui/invoicing.html");
-  const keys = new Set(["invoicing-form-missing", "invoicing-form-cancel", "invoicing-form-done", "invoicing-form-send"]);
+  const keys = new Set(["invoicing-form-missing", "invoicing-form-cancel", "invoicing-form-done", "invoicing-form-send", "invoicing-form-seen"]);
   for (const [tag] of html.matchAll(/<invoicing-form [^>]*>/g)) {
     const attr = (name) => tag.match(new RegExp(` ${name}="([^"]*)"`))?.[1];
     keys.add(`invoicing-form-${attr("text") ?? attr("op")}`);

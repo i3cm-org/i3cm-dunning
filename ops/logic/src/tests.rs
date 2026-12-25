@@ -479,9 +479,18 @@ impl Host for As<'_> {
         match op {
             "stock:handOver" => {
                 assert_eq!(self.0.view(p["concerns"].as_str().unwrap())["frozen"], true);
-                assert!(self.0.stock.get(), "a call to a module that is not active fails the order");
+                assert!(
+                    self.0.stock.get(),
+                    "a call to a module that is not active fails the order"
+                );
                 if p["lines"][0]["article"] == "gone" {
-                    return Err(error("object.not_found", 404, "no such object", "", json!({})));
+                    return Err(error(
+                        "object.not_found",
+                        404,
+                        "no such object",
+                        "",
+                        json!({}),
+                    ));
                 }
                 if p["lines"][0]["article"] == "twice" {
                     return Ok(json!({ "handOver": "h0", "repeated": true }));
@@ -504,7 +513,9 @@ impl Host for As<'_> {
     }
     fn modules(&self) -> Result<Value, String> {
         // installed on the instance all the time, active in the tenant or not
-        Ok(json!([{ "name": "accounting", "active": true }, { "name": "stock", "active": self.0.stock.get() }]))
+        Ok(
+            json!([{ "name": "accounting", "active": true }, { "name": "stock", "active": self.0.stock.get() }]),
+        )
     }
     fn rooms(&self) -> Result<Value, String> {
         Ok(json!({ "invoicing": "room-inv" }))
@@ -1287,7 +1298,12 @@ fn an_article_becomes_a_position() {
     let l = out["id"].as_str().unwrap();
     assert_eq!(w.attr(l, LINE, "description"), "Shirt");
     assert_eq!(w.attr(l, LINE, "priceIncludesTax"), true);
-    for (article, account) in [("old", "rev19"), ("set", "rev19"), ("shirt", "rev0"), ("shirt", "recv")] {
+    for (article, account) in [
+        ("old", "rev19"),
+        ("set", "rev19"),
+        ("shirt", "rev0"),
+        ("shirt", "recv"),
+    ] {
         let e = w.fails(articles::add_article, p(article, account));
         assert_eq!(
             e["error_id"], "invoicing.article_unfit",
@@ -1297,7 +1313,10 @@ fn an_article_becomes_a_position() {
     for quantity in [json!("0"), json!("-1"), json!("x"), json!(null)] {
         let mut q = p("shirt", "rev19");
         q["quantity"] = quantity;
-        assert_eq!(w.fails(articles::add_article, q)["error_id"], "invoicing.bad_quantity");
+        assert_eq!(
+            w.fails(articles::add_article, q)["error_id"],
+            "invoicing.bad_quantity"
+        );
     }
     // 5.00 + 0.95, and 4 shirts at 15.00 each; without `stock` nothing is handed out
     let out = w.run(issue::issue, json!({ "id": d }));
@@ -1351,9 +1370,16 @@ fn goods_are_noted_or_handed_out_on_issue() {
         (&json!(true), &json!("shelf"))
     );
     // summed first, rounded once
-    let d = goods(&[("0.3333", "15", "rev0"), ("0.3333", "15", "rev0"), ("0.3334", "15", "rev0")]);
+    let d = goods(&[
+        ("0.3333", "15", "rev0"),
+        ("0.3333", "15", "rev0"),
+        ("0.3334", "15", "rev0"),
+    ]);
     w.run(issue::issue, json!({ "id": d }));
-    assert_eq!(w.calls.borrow_mut().pop().unwrap()["lines"][0]["quantity"], "1.00");
+    assert_eq!(
+        w.calls.borrow_mut().pop().unwrap()["lines"][0]["quantity"],
+        "1.00"
+    );
     // what `stock` refuses is told with the articles
     for article in ["gone", "twice"] {
         let d = goods(&[("1", "15", "rev0")]);

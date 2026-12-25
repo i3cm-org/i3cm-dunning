@@ -13,9 +13,9 @@ use crate::{
 /// Items looked at in one run of a schedule at most.
 pub const PORTION: usize = 8;
 /// After this time a run starts no further item; the next run takes them. The kernel ends an order
-/// after ten seconds and throws all of it away, and a reminder with a fee takes from a third of a
-/// second to a whole one, depending on the machine.
-const BUDGET: Duration = Duration::from_secs(5);
+/// after ten seconds and throws all of it away. A reminder with a fee takes from a third of a second
+/// to a whole one, depending on the machine, and a good third of a run's time comes after this code.
+const BUDGET: Duration = Duration::from_secs(3);
 /// Reminders are written only while the payments were booked at most so many days ago.
 const FRESH_DAYS: i64 = 3;
 

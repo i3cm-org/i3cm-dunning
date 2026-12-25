@@ -64,6 +64,8 @@ struct World {
     today: RefCell<String>,
     counter: Cell<u32>,
     clerk: Cell<bool>,
+    /// What `accounting:paymentsBooked` answers.
+    through: RefCell<Option<String>>,
     author: Cell<bool>,
     issuer: Cell<bool>,
     /// Is `stock` active, and what was it asked for?
@@ -85,6 +87,7 @@ impl World {
             today: RefCell::new("2027-01-10".into()),
             counter: Cell::new(0),
             clerk: Cell::new(true),
+            through: RefCell::new(None),
             author: Cell::new(true),
             issuer: Cell::new(true),
             stock: Cell::new(false),
@@ -205,10 +208,14 @@ impl World {
         *self.today.borrow_mut() = day.into();
         self
     }
+    /// The payments are booked through today.
+    fn booked(&self) {
+        *self.through.borrow_mut() = Some(self.today.borrow().clone());
+    }
     /// Payments booked through today, then the schedule.
     fn morning(&self, day: &str) -> Value {
         self.on(day);
-        self.run(dunning::confirm_payments, json!({}));
+        self.booked();
         self.scheduled(dunning::remind)
     }
     fn run(&self, op: fn(&dyn Host, &Value) -> Result<Value, String>, p: Value) -> Value {
@@ -491,7 +498,7 @@ impl Host for As<'_> {
         Ok(match art {
             "freeze" => self.0.issuer.get(),
             "write" => id != "elsewhere",
-            "create@invoicing:PaymentsMark" => self.0.clerk.get(),
+            "create@invoicing:InstalmentPlan" => self.0.clerk.get(),
             "create@invoicing:Invoice" => self.0.author.get(),
             other => panic!("may {other}"),
         })
@@ -548,8 +555,13 @@ impl Host for As<'_> {
         })
     }
     fn call(&self, op: &str, p: &Value) -> Result<Value, String> {
-        assert_eq!(self.1, op == "accounting:reverse", "{op} as the wrong one");
+        assert_eq!(
+            self.1,
+            op.starts_with("accounting:"),
+            "{op} as the wrong one"
+        );
         match op {
+            "accounting:paymentsBooked" => Ok(json!({ "through": *self.0.through.borrow() })),
             "accounting:reverse" => self.0.reverse(p),
             "stock:cancelHandOver" => {
                 self.0.calls.borrow_mut().push(p.clone());
@@ -765,7 +777,6 @@ fn only_who_may_does() {
             json!({ "id": item, "count": 2, "first": "2027-02-01" }),
         ),
         (dunning::decide, json!({ "id": item, "answer": "outside" })),
-        (dunning::confirm_payments, json!({})),
     ] {
         assert_eq!(w.fails(op, p)["error_id"], "invoicing.not_allowed");
     }
@@ -820,7 +831,7 @@ fn reminders_follow_the_stages_up_to_the_decision() {
 fn nothing_is_reminded_unless_payments_are_booked() {
     let w = World::new();
     let item = w.sent();
-    w.on("2027-02-05").run(dunning::confirm_payments, json!({}));
+    w.on("2027-02-05").booked();
     assert_eq!(
         w.on("2027-02-09").scheduled(dunning::remind)["skipped"],
         "paymentsNotBooked"
@@ -831,20 +842,24 @@ fn nothing_is_reminded_unless_payments_are_booked() {
     assert_eq!(w.attr(&item, NEXT, "heldBecause"), "paymentsNotBooked");
     // not again before they are booked, and the same day once they are
     assert_eq!(w.scheduled(dunning::remind)["held"], 0);
-    w.run(dunning::confirm_payments, json!({}));
+    w.booked();
     assert_eq!(w.scheduled(dunning::remind)["written"], 1);
     assert_eq!(
         w.scheduled(dunning::remind),
         json!({ "written": 0, "held": 0 })
     );
-    w.on("2027-02-09");
-    let e = w.fails(dunning::confirm_payments, json!({ "date": "2027-02-10" }));
-    assert_eq!(e["error_id"], "invoicing.bad_date");
-    let mark = json!({ "phase": "before", "op": { "types": { PAYMENTS: { "bookedThrough": "2027-02-10" } } } });
+    // no payment account, or one of them was never confirmed
+    *w.through.borrow_mut() = None;
     assert_eq!(
-        w.fails(dunning::guard_mark, mark)["error_id"],
-        "invoicing.bad_date"
+        w.on("2027-02-09").scheduled(dunning::remind)["skipped"],
+        "paymentsNotBooked"
     );
+    let plan = json!({ "phase": "before", "on": "create", "id": "p" });
+    assert_eq!(
+        w.fails(dunning::guard_plan, plan.clone())["error_id"],
+        "invoicing.module_only"
+    );
+    assert!(dunning::guard_plan(&As(&w, true), &plan).is_ok());
 }
 
 #[test]
@@ -1248,7 +1263,7 @@ fn a_run_stops_when_its_time_is_up_and_the_next_one_goes_on() {
         w.sent();
     }
     assert_eq!(w.morning("2027-02-07")["written"], 3);
-    w.on("2027-03-01").run(dunning::confirm_payments, json!({}));
+    w.on("2027-03-01").booked();
     for v in w.all(REMINDER) {
         w.run(billing::mark_sent, json!({ "id": v, "date": "2027-02-07" }));
     }
@@ -2040,4 +2055,48 @@ fn many_prepared_entries_are_issued_in_portions() {
     assert_eq!(out["left"], json!(ids[8..]));
     let out = w.run(run::issue_waiting, json!({ "ids": out["left"] }));
     assert_eq!(out["issued"][2]["number"], "R-2027-0011");
+}
+
+#[test]
+fn the_vat_stands_at_the_line_and_the_line_counts() {
+    let w = World::new();
+    w.set(
+        "rev0",
+        ACCOUNT,
+        json!({ "exemptionReason": "small business" }),
+    );
+    let d = w.draft(&[("1", "100", "rev19"), ("1", "5", "rev19")]);
+    w.run(issue::issue, json!({ "id": d }));
+    let at = |account: &str| {
+        w.all(ENTRY_LINE)
+            .iter()
+            .map(|l| w.view(l))
+            .find(|v| first_end(v, "account").as_deref() == Some(account))
+            .map(|v| part(&v, ENTRY_LINE).unwrap().clone())
+            .unwrap()
+    };
+    assert_eq!(at("rev19")["taxCategory"], "S");
+    assert_eq!(at("rev19")["taxRate"], w.attr("rev19", ACCOUNT, "vatRate"));
+    assert!(at("vat19").get("taxCategory").is_none());
+    let position = json!({ "quantity": "1", "unitPrice": "5" });
+    let positions = [(1, position.as_object().unwrap().clone(), "rev0".into())];
+    let sums = issue::sums(&As(&w, true), &positions).unwrap();
+    assert_eq!(sums.vat["rev0"]["exemptionReason"], "small business");
+    // the account says 19 % today, the line was prepared without VAT
+    w.waiting("old", "50.00", &[("50.00", "rev19")]);
+    let refused = w.run(run::issue_waiting, json!({ "ids": ["old"] }));
+    assert_eq!(refused["skipped"][0]["why"], json!(["booking"]));
+    w.set("old_1", ENTRY_LINE, json!({ "taxCategory": "E" }));
+    let done = w.run(run::issue_waiting, json!({ "ids": ["old"] }));
+    assert_eq!(done["issued"].as_array().unwrap().len(), 1, "{done}");
+}
+
+#[test]
+fn nobody_is_reminded_before_the_payments_of_the_due_day_are_booked() {
+    let w = World::new();
+    for s in w.all(STAGE) {
+        w.set(&s, STAGE, json!({ "afterDays": 0 }));
+    }
+    let item = w.sent();
+    assert_eq!(w.next(&item), ("2027-01-26".into(), 1)); // due on 24 January
 }

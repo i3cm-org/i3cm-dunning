@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use crate::issue::{Booking, EntryData, entry_ops};
 use crate::state::{Books, Stage, State, books, debtor_name, makes_items, write, year_of};
 use crate::{
-    BLOCK, DECISION, Host, NEXT, OUTSIDE, PAYMENTS, REMINDER, SETTLE, clerk_only, dates, day,
-    error, find, hook_only, local, module_only, module_room, needs, next_number, param, part, text,
+    BLOCK, DECISION, Host, NEXT, OUTSIDE, REMINDER, SETTLE, clerk_only, dates, error, find,
+    hook_only, local, module_only, module_room, needs, next_number, param,
 };
 
 /// Items looked at in one run of a schedule at most.
@@ -19,24 +19,14 @@ pub(crate) const BUDGET: Duration = Duration::from_secs(3);
 /// Reminders are written only while the payments were booked at most so many days ago.
 const FRESH_DAYS: i64 = 3;
 
-/// The latest day up to which somebody confirmed that all payments are booked.
+/// The day up to which `accounting` says all payments are booked, if that is recent.
 fn booked_through(sys: &dyn Host, today: &str) -> Result<Option<String>, String> {
+    let answer = sys.call("accounting:paymentsBooked", &json!({}))?;
     let recent = dates::add(today, -FRESH_DAYS);
-    let mut latest = None;
-    for id in find(
-        sys,
-        PAYMENTS,
-        Some(&format!("bookedThrough >= '{recent}'")),
-        500,
-    )? {
-        let v = sys.get(&id)?;
-        latest = latest.max(
-            part(&v, PAYMENTS)
-                .and_then(|p| text(p, "bookedThrough"))
-                .map(String::from),
-        );
-    }
-    Ok(latest)
+    Ok(answer["through"]
+        .as_str()
+        .filter(|d| *d >= recent.as_str())
+        .map(String::from))
 }
 
 /// Items whose day has come and that were not looked at today.
@@ -109,9 +99,9 @@ fn step(
         if !state.behind(today) {
             return hold(ops, "instalments");
         }
-        // a plan is only behind for sure when the payments of the days of grace are booked
-        let last_day = dates::add(today, -1);
-        if booked < last_day.as_str() {
+        // a plan is only behind for sure when the payments of the days of grace are booked; those of
+        // the day `booked` itself may be missing
+        if booked < today {
             return hold(ops, "paymentsNotBooked");
         }
         ops.extend(state.end_plan(today, "missed"));
@@ -201,11 +191,13 @@ fn write_reminder(
                     account: receivables,
                     debit: true,
                     amount: fee,
+                    vat: Default::default(),
                 },
                 Booking {
                     account: fees,
                     debit: false,
                     amount: fee,
+                    vat: Default::default(),
                 },
             ],
         );
@@ -345,27 +337,20 @@ pub fn decide(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "id": id, "answer": answer }))
 }
 
-/// Operation `confirmPayments` (`{date?}`): all payments up to that day are booked.
-pub fn confirm_payments(host: &dyn Host, params: &Value) -> Result<Value, String> {
-    clerk_only(host)?;
-    let date = day(params, "date", &host.today()?)?;
-    let name = local("payments", &date);
-    let done = host.order(
-        &json!([{ "op": "create", "ref": name, "room": module_room(host)?,
-        "types": { PAYMENTS: { "bookedThrough": date } } }]),
-    )?;
-    Ok(json!({ "id": done[&name], "bookedThrough": date }))
-}
-
-/// Hook `before` on creating a `PaymentsMark`: nobody confirms days to come.
-pub fn guard_mark(host: &dyn Host, params: &Value) -> Result<Value, String> {
+/// Hook `before` on creating an `InstalmentPlan`: clerks have the right, as `clerk_only` asks for it,
+/// but only the module writes plans.
+pub fn guard_plan(host: &dyn Host, params: &Value) -> Result<Value, String> {
     hook_only(params)?;
-    day(
-        &params["op"]["types"][PAYMENTS],
-        "bookedThrough",
-        &host.today()?,
-    )?;
-    Ok(json!({}))
+    if host.me() == host.system()?.me() {
+        return Ok(json!({}));
+    }
+    Err(error(
+        "invoicing.module_only",
+        409,
+        "an instalment plan is written only by the module",
+        "Use the operation `agreeInstalments`.",
+        json!({ "id": params["id"] }),
+    ))
 }
 
 /// Hook `before` on deleting a `Reminder` or a `Counter`: both are kept, a reminder like the invoice it

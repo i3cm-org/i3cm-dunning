@@ -17,6 +17,8 @@ pub struct Booking<'a> {
     pub account: &'a str,
     pub debit: bool,
     pub amount: i128,
+    /// The VAT of a revenue line as `accounting` keeps it at the line, else empty.
+    pub vat: Map<String, Value>,
 }
 
 /// What a journal entry of this module says.
@@ -51,8 +53,13 @@ pub fn entry_ops(e: &EntryData, lines: &[Booking]) -> (String, Vec<Value>) {
     }
     for (i, l) in lines.iter().enumerate() {
         let line = format!("{name}_{i}");
-        ops.push(json!({ "op": "create", "ref": line, "sameRoomsAs": like, "types": { ENTRY_LINE: {
-            "side": if l.debit { "debit" } else { "credit" }, "amount": money(l.amount, e.currency) } } }));
+        let mut values = l.vat.clone();
+        values.insert(
+            "side".into(),
+            json!(if l.debit { "debit" } else { "credit" }),
+        );
+        values.insert("amount".into(), money(l.amount, e.currency));
+        ops.push(json!({ "op": "create", "ref": line, "sameRoomsAs": like, "types": { ENTRY_LINE: values } }));
         ops.push(json!({ "op": "link", "reference": "accounting:JournalLine.entry", "from": line, "to": name }));
         ops.push(json!({ "op": "link", "reference": "accounting:JournalLine.account", "from": line, "to": l.account }));
     }
@@ -66,6 +73,8 @@ pub struct Sums {
     pub taxes: Vec<(i128, i128)>,
     pub net: i128,
     pub tax: i128,
+    /// Per revenue account its VAT today, for the lines of the entry: the account may change later.
+    pub vat: BTreeMap<String, Map<String, Value>>,
 }
 
 fn bad_line(position: i64, reason: &str) -> String {
@@ -80,10 +89,12 @@ fn bad_line(position: i64, reason: &str) -> String {
 
 /// Positions in cents. Net prices: VAT once per category and rate on the sum. End prices
 /// (`priceIncludesTax`): VAT once per category and rate out of the sum, the net is the rest, so the
-/// customer pays exactly the end prices. Both kinds may stand on one invoice.
+/// customer pays exactly the end prices. Both kinds may stand on one invoice. The VAT is that of the
+/// revenue account, unless the position says `taxCategory` and `taxRate` itself, as a journal line may.
 pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Result<Sums, String> {
     let large = || bad_line(0, "the amount is too large");
-    let mut kinds: BTreeMap<String, (String, i128)> = BTreeMap::new();
+    let mut out = Sums::default();
+    let mut accounts: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     // category, rate and kind of price → sum per account, in the order of the positions
     let mut groups: BTreeMap<(String, i128, bool), Vec<(String, i128)>> = BTreeMap::new();
     for (pos, l, account) in lines {
@@ -93,7 +104,7 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
         };
         let amount = times(number("quantity")?, number("unitPrice")?)
             .ok_or_else(|| bad_line(*pos, "the amount is too large"))?;
-        if !kinds.contains_key(account) {
+        if !accounts.contains_key(account) {
             let view = host.get(account)?;
             let a =
                 part(&view, ACCOUNT).ok_or_else(|| bad_line(*pos, "the account cannot be read"))?;
@@ -103,22 +114,35 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
             if a.get("active") == Some(&json!(false)) {
                 return Err(bad_line(*pos, "the account is not active any more"));
             }
-            let category = text(a, "vatCategory")
-                .ok_or_else(|| bad_line(*pos, "the account has no VAT category"))?;
-            let rate = match a.get("vatRate").filter(|v| !v.is_null()) {
-                Some(v) => parse_value(v)
-                    .map_err(|_| bad_line(*pos, "the account has no valid VAT rate"))?,
-                None => 0,
-            };
-            if (category == "S") != (rate > 0) {
-                return Err(bad_line(
-                    *pos,
-                    "the VAT rate of the account does not fit its category",
-                ));
-            }
-            kinds.insert(account.clone(), (category.to_string(), rate));
+            accounts.insert(account.clone(), a.clone());
         }
-        let (category, rate) = kinds[account].clone();
+        let a = &accounts[account];
+        let own = text(l, "taxCategory");
+        let category = own
+            .or(text(a, "vatCategory"))
+            .ok_or_else(|| bad_line(*pos, "the account has no VAT category"))?;
+        let given = if own.is_some() {
+            l.get("taxRate")
+        } else {
+            a.get("vatRate")
+        };
+        let rate = match given.filter(|v| !v.is_null()) {
+            Some(v) => parse_value(v).map_err(|_| bad_line(*pos, "the VAT rate is not valid"))?,
+            None => 0,
+        };
+        if (category == "S") != (rate > 0) {
+            return Err(bad_line(*pos, "the VAT rate does not fit its category"));
+        }
+        if own.is_none() {
+            let vat = out.vat.entry(account.clone()).or_default();
+            vat.insert("taxCategory".into(), json!(category));
+            if let (true, Some(v)) = (rate > 0, given) {
+                vat.insert("taxRate".into(), v.clone());
+            } else if let Some(why) = text(a, "exemptionReason") {
+                vat.insert("exemptionReason".into(), json!(why));
+            }
+        }
+        let category = category.to_string();
         let gross = l.get("priceIncludesTax") == Some(&json!(true));
         let group = groups.entry((category, rate, gross)).or_default();
         match group.iter_mut().find(|(a, _)| a == account) {
@@ -132,7 +156,6 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
             "revenue not subject to VAT needs an invoice of its own",
         ));
     }
-    let mut out = Sums::default();
     let add = |list: &mut Vec<(String, i128)>, account: String, v: i128| match list
         .iter_mut()
         .find(|(a, _)| *a == account)
@@ -423,16 +446,19 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
         account: &receivables,
         debit: true,
         amount: total,
+        vat: Map::new(),
     }];
     bookings.extend(sums.accounts.iter().map(|(a, v)| Booking {
         account: a,
         debit: false,
         amount: *v,
+        vat: sums.vat.get(a).cloned().unwrap_or_default(),
     }));
     bookings.extend(taxes.iter().map(|(a, v)| Booking {
         account: a,
         debit: false,
         amount: *v,
+        vat: Map::new(),
     }));
     let entry = EntryData {
         number: &number,

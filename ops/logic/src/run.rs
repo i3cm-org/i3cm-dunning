@@ -116,6 +116,7 @@ fn read(
     }
     let (mut claims, mut total, mut currency) = (0, 0, None);
     let mut lines = vec![];
+    let mut positions: Vec<(i64, Map<String, Value>, String)> = vec![];
     // credit lines that are no revenue, per account: they have to be the VAT
     let mut others: BTreeMap<String, i128> = BTreeMap::new();
     for l in end_of(host, &view, id, "lines")? {
@@ -138,21 +139,20 @@ fn read(
                 return no("booking");
             }
         } else if ledger.and_then(|a| text(a, "kind")) == Some("revenue") {
-            lines.push((amount, account));
+            let mut position = Map::new();
+            position.insert("quantity".into(), json!("1"));
+            position.insert("unitPrice".into(), json!(format_decimal(amount)));
+            for k in ["taxCategory", "taxRate"] {
+                if let Some(v) = p.get(k).filter(|v| !v.is_null()) {
+                    position.insert(k.into(), v.clone());
+                }
+            }
+            lines.push((amount, account.clone()));
+            positions.push((lines.len() as i64, position, account));
         } else {
             *others.entry(account).or_default() += amount;
         }
     }
-    let positions: Vec<(i64, Map<String, Value>, String)> = lines
-        .iter()
-        .zip(1..)
-        .map(|((amount, account), n)| {
-            let mut p = Map::new();
-            p.insert("quantity".into(), json!("1"));
-            p.insert("unitPrice".into(), json!(format_decimal(*amount)));
-            (n, p, account.clone())
-        })
-        .collect();
     // the invoice says the VAT that is booked; worked out from the net it may differ by a cent per rate
     let mut found = match sums(sys, &positions) {
         Ok(s) if claims == 1 && !lines.is_empty() => s,

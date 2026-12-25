@@ -608,6 +608,10 @@ impl Host for As<'_> {
         match op {
             "accounting:paymentsBooked" => Ok(json!({ "through": *self.0.through.borrow() })),
             "accounting:reverse" => self.0.reverse(p),
+            "tpl:check" => {
+                assert!(self.get(p["edition"].as_str().unwrap()).is_ok());
+                Ok(json!({ "findings": [{ "level": "info", "id": "tpl.placeholders_unchecked" }] }))
+            }
             "tpl:publish" => {
                 let series = p["template"].as_str().unwrap();
                 let edition = first_end(&self.0.view(series), "editions").unwrap();
@@ -2461,4 +2465,33 @@ fn a_debt_of_ours_is_not_taken_over() {
     );
     w.set("owed", OPEN_ITEM, json!({ "direction": "receivable" }));
     w.run(billing::take_over, p);
+}
+
+#[test]
+fn an_older_invoice_without_what_the_form_needs_is_put_off() {
+    let w = World::new();
+    let d = w.draft(&[("1", "10", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    w.set("iss", ISSUER, json!({ "registration": null }));
+    assert_eq!(write_letters(&w), (0, 1));
+    let h = w.only(letters::HELD);
+    let why = w.attr(&h, letters::HELD, "heldReason");
+    assert!(why.as_str().unwrap().contains("identifier"), "{why}");
+}
+
+#[test]
+fn lines_on_one_account_have_one_vat() {
+    let w = World::new();
+    // the same VAT, said once at the line and once by the account
+    w.waiting("same", "10.00", &[("4.00", "rev0"), ("6.00", "rev0")]);
+    w.set(
+        "same_1",
+        ENTRY_LINE,
+        json!({ "taxCategory": "E", "exemptionReason": "club" }),
+    );
+    w.waiting("two", "10.00", &[("4.00", "rev0"), ("6.00", "rev0")]);
+    w.set("two_1", ENTRY_LINE, json!({ "taxCategory": "Z" }));
+    let out = w.run(run::issue_waiting, json!({ "ids": ["same", "two"] }));
+    assert_eq!(out["issued"][0]["id"], "same", "{out}");
+    assert_eq!(out["skipped"], json!([{ "id": "two", "why": ["booking"] }]));
 }

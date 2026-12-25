@@ -120,6 +120,7 @@ fn read(
     let mut lines = vec![];
     let mut positions: Vec<(i64, Map<String, Value>, String)> = vec![];
     let mut untaxed = vec![];
+    let mut vats: BTreeMap<String, (Option<String>, i128)> = BTreeMap::new();
     // credit lines that are no revenue, per account: they have to be the VAT
     let mut others: BTreeMap<String, i128> = BTreeMap::new();
     for l in end_of(host, &view, id, "lines")? {
@@ -169,12 +170,16 @@ fn read(
                 }
             }
             // the invoice knows the VAT of a position by its account
-            let vat =
-                |p: &Map<String, Value>| ["taxCategory", "taxRate"].map(|k| p.get(k).cloned());
-            if positions
-                .iter()
-                .any(|(_, p, a)| *a == account && vat(p) != vat(&position))
-            {
+            let (category, rate) = match own {
+                Some(c) => (Some(c), rate),
+                None => (
+                    ledger.and_then(|a| text(a, "vatCategory")),
+                    ledger.and_then(|a| a.get("vatRate")),
+                ),
+            };
+            let rate = rate.and_then(|r| parse_value(r).ok()).unwrap_or(0);
+            let vat = (category.map(String::from), rate);
+            if *vats.entry(account.clone()).or_insert_with(|| vat.clone()) != vat {
                 return no("booking");
             }
             lines.push((amount, account.clone()));

@@ -60,7 +60,7 @@ written with the caller's rights: besides `issuer` they need a desk of `accounti
 
 `why` lists reasons. `notWaiting`: the entry is finalized or not marked. `notAllowed`, `unreadable`: rights are
 missing. `exemptionReason`: a line without VAT that
-says its category needs the reason too. `booking`: not exactly one debit line on an account with open items, no revenue, or amounts
+says its category needs the reason too. `booking`: two lines on one revenue account with different VAT (use an account for each), not exactly one debit line on an account with open items, no revenue, or amounts
 that do not fit. `servicePeriod`: it ends before it starts. Everything else names what is missing: `text`, `serviceStart` (`serviceEnd` will do), or
 fields of `customer` and `issuer` as `issue` does. A skipped entry goes on waiting.
 
@@ -160,7 +160,7 @@ bank account and payment terms are those of the day the letter is made; the cust
 that of the invoice. `intro` and `closing` are printed as plain text.
 
 A letter that cannot be written, or has no template in force, is put off: `invoicing:LetterHeld` says why, and
-it is tried again the next day (filter `lettersHeld`). Delete the object to try at once. Invoices issued
+it is tried again the next day (filter `lettersHeld`). A clerk may delete the object to have it tried at once. Invoices issued
 before this version get their documents too. A reminder that went out or was withdrawn before gets none.
 
 If the drone fails, the document carries the failure of `tpl`; `tpl:steward`, assigned at the room `invoicing`,

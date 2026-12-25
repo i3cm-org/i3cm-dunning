@@ -82,7 +82,17 @@ pub fn bring_templates(sys: &dyn Host) -> Result<usize, String> {
     let mut steps = 0;
     for id in find(sys, TEMPLATE, Some(made), 20)? {
         let v = sys.get(&id)?;
-        if !has(&v, RETIRED) && first_end(&v, "current").is_none() {
+        let draft = first_end(&v, "editions").filter(|_| first_end(&v, "current").is_none());
+        let Some(draft) = draft.filter(|_| !has(&v, RETIRED)) else {
+            continue;
+        };
+        // an author was at it meanwhile: a refusal of `publish` would take back every run
+        let found = sys.call("tpl:check", &json!({ "edition": draft }))?;
+        let wrong = |f: &Value| f["level"] == "error";
+        if !found["findings"]
+            .as_array()
+            .is_some_and(|f| f.iter().any(wrong))
+        {
             sys.call("tpl:publish", &json!({ "template": id }))?;
             steps += 1;
         }
@@ -440,6 +450,26 @@ fn invoice_data(sys: &dyn Host, id: &str, view: &Value) -> Result<Value, String>
         Some(i) => amounts(sys, i, &sys.get(i)?)?,
         None => amounts(sys, id, view)?,
     };
+    // invoices of earlier versions were issued without asking for this
+    let used = |c: &str| {
+        let taxes = sums["totals"]["taxes"].as_array();
+        taxes.is_some_and(|t| t.iter().any(|t| t["category"] == c))
+    };
+    let no = |who: &str, k: &str| out[who][k].is_null();
+    if no("seller", "id") && no("seller", "registration") && (used("O") || no("seller", "vatId")) {
+        return Err(unfit(
+            "the issuer has no identifier (sellerId, registration or VAT ID)",
+        ));
+    }
+    if used("G") && no("seller", "vatId") || used("AE") && no("buyer", "vatId") {
+        return Err(unfit("a VAT ID is missing"));
+    }
+    if ["E", "AE", "G", "O"]
+        .iter()
+        .any(|c| used(c) && sums["reasons"][*c].is_null())
+    {
+        return Err(unfit("the reason for the VAT exemption is missing"));
+    }
     let currency = parse_money(&inv["total"]).map_or("EUR".into(), |(_, c)| c);
     let mut head = named(
         inv,

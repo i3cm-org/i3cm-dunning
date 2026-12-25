@@ -21,6 +21,7 @@ export const profiles: ProfileDef[] = [
   { name: "clerk", assign: "person", includes: ["invoicing:issuer"], rights: [
     { sign: "+", art: ["read"], types: ["accounting:OpenItem"], room: "accounting" },
     { sign: "+", art: ["create"], types: ["invoicing:InstalmentPlan"], room: "invoicing" },
+    { sign: "+", art: ["delete"], types: ["invoicing:LetterHeld"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:DunningBlock"], room: "root" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Customer"], room: "root" } ] },
   /** Settings, customer groups and stages. */
@@ -39,7 +40,7 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["create"], types: ["tpl:Rendering"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:LetterHeld"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create"], types: ["tpl:Template", "tpl:Edition"], room: "tpl" },
-    { sign: "+", art: ["read"], types: ["tpl:Retired"], room: "tpl" },
+    { sign: "+", art: ["read"], types: ["tpl:Asset", "tpl:Retired"], room: "tpl" },
     { sign: "+", art: ["read"], types: ["base:Room"], room: "root" },
     { sign: "+", art: ["freeze"], types: ["invoicing:Invoice"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" },

@@ -1,12 +1,12 @@
 //! Cancelling an issued invoice: a cancellation with a number of its own, the reversing entry in
 //! `accounting` and the end of dunning, all in one order. Fees are reversed by a schedule.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::time::Instant;
 
 use crate::articles;
-use crate::dunning::BUDGET;
-use crate::money::{format_decimal, money, parse_money, parse_value};
+use crate::dunning::{BUDGET, PORTION};
+use crate::money::{format_decimal, money, parse_money, parse_value, times};
 use crate::state::{State, books, write, year_of};
 use crate::{
     ENTRY, Host, INVOICE, LINE, REMINDER, end_of, error, find, first_end, int, local, module_only,
@@ -15,6 +15,11 @@ use crate::{
 
 /// Fees looked at in one run at most; those that have to wait must not hide the others.
 const FEES: usize = 100;
+/// An invoice of more positions is taken back by sums.
+const COPIED: usize = 60;
+
+/// The values of a position and its revenue account.
+type Position = (Map<String, Value>, String);
 
 fn refused(id: &str, why: &str, hint: &str) -> String {
     error(
@@ -24,6 +29,54 @@ fn refused(id: &str, why: &str, hint: &str) -> String {
         hint,
         json!({ "id": id }),
     )
+}
+
+/// The positions of the cancellation: those of the invoice at negative quantities. Of a long invoice
+/// one per revenue account and kind of price: the kernel's ten seconds do not suffice to write all of
+/// them again. They are rounded one by one before, so both ways add up to the same amounts.
+fn taken_back(
+    id: &str,
+    number: &str,
+    lines: &[(i64, Map<String, Value>, String)],
+) -> Result<Vec<Position>, String> {
+    let unreadable = || refused(id, "a position cannot be read", "Report this.");
+    let value = |p: &Map<String, Value>, k: &str| {
+        parse_value(p.get(k).unwrap_or(&Value::Null)).map_err(|_| unreadable())
+    };
+    let mut out = vec![];
+    if lines.len() <= COPIED {
+        for (_, p, account) in lines {
+            let mut values = p.clone();
+            values.retain(|_, v| !v.is_null());
+            values.insert(
+                "quantity".into(),
+                json!(format_decimal(-value(p, "quantity")?)),
+            );
+            out.push((values, account.clone()));
+        }
+        return Ok(out);
+    }
+    let mut sums: Vec<(&str, bool, i128)> = vec![];
+    for (_, p, account) in lines {
+        let amount = times(value(p, "quantity")?, value(p, "unitPrice")?).ok_or_else(unreadable)?;
+        let gross = p.get("priceIncludesTax") == Some(&json!(true));
+        match sums
+            .iter_mut()
+            .find(|(a, g, _)| *a == account.as_str() && *g == gross)
+        {
+            Some((_, _, sum)) => *sum += amount,
+            None => sums.push((account, gross, amount)),
+        }
+    }
+    for (i, (account, gross, sum)) in sums.into_iter().enumerate() {
+        let values = json!({ "position": i + 1, "description": number, "quantity": "-1",
+            "unitPrice": format_decimal(sum), "priceIncludesTax": gross });
+        out.push((
+            values.as_object().cloned().unwrap_or_default(),
+            account.to_string(),
+        ));
+    }
+    Ok(out)
 }
 
 /// Operation `cancel` (`{id, reason, fees?}`): take an issued invoice back in full. What was paid on it
@@ -96,7 +149,7 @@ pub fn cancel(host: &dyn Host, params: &Value) -> Result<Value, String> {
     )?;
     let reversal = booked["reversal"].as_str().unwrap_or_default().to_string();
 
-    let mut values = serde_json::Map::new();
+    let mut values = Map::new();
     for k in [
         "serviceStart",
         "serviceEnd",
@@ -134,19 +187,17 @@ pub fn cancel(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let mut lines = vec![];
     for l in end_of(sys, &whole, id, "lines")? {
         let v = sys.get(&l)?;
-        let Some(p) = part(&v, LINE) else { continue };
-        let mut values = p.clone();
-        let quantity = parse_value(&p["quantity"])
-            .map_err(|_| refused(id, "a quantity cannot be read", "Report this."))?;
-        values.insert("quantity".into(), json!(format_decimal(-quantity)));
-        values.retain(|_, v| !v.is_null());
-        let line = local("cancel", &l);
+        let (Some(p), Some(a)) = (part(&v, LINE), first_end(&v, "account")) else {
+            return Err(refused(id, "a position cannot be read", "Report this."));
+        };
+        lines.push((int(p, "position").unwrap_or(0), p.clone(), a));
+    }
+    lines.sort_by_key(|(n, _, _)| *n);
+    for (i, (values, account)) in taken_back(id, number, &lines)?.into_iter().enumerate() {
+        let line = format!("{name}_{i}");
         ops.push(json!({ "op": "create", "ref": line, "room": room, "types": { LINE: values } }));
         ops.push(json!({ "op": "link", "reference": "invoicing:Line.invoice", "from": line, "to": name }));
-        if let Some(a) = first_end(&v, "account") {
-            ops.push(json!({ "op": "link", "reference": "invoicing:Line.account", "from": line, "to": a }));
-            lines.push((int(p, "position").unwrap_or(0), p.clone(), a));
-        }
+        ops.push(json!({ "op": "link", "reference": "invoicing:Line.account", "from": line, "to": account }));
     }
     ops.push(json!({ "op": "freeze", "id": name }));
 
@@ -193,7 +244,7 @@ pub fn reverse_fees(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     }
     let (mut reversed, mut waiting) = (0, 0);
     for id in &due {
-        if started.elapsed() >= BUDGET {
+        if reversed == PORTION || started.elapsed() >= BUDGET {
             break;
         }
         // what cannot be read must not stop the others

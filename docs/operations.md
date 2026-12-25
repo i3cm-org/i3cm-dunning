@@ -35,7 +35,9 @@ may refuse one of them with `integrity.not_unique`: call it again, no number is 
 `cancel` needs `accounting` 0.8.0. In one order it
 
 - writes a cancellation: an invoice of the kind `cancellation` with the next number of the same series,
-  dated today, with the same positions at negative quantities and the amounts below zero. Its end
+  dated today, with the same positions at negative quantities and the amounts below zero. Of an invoice
+  with more than 60 positions it has one per revenue account and kind of price instead, named after the
+  invoice; the invoice itself keeps all of its positions. Its end
   `reverses` names the invoice, `cancelReason` says why;
 - books the reversing entry with `accounting:reverse`. The open item is settled and marked `reversed`.
   What was paid stays with the customer as credit; paying it out is not up to this module;
@@ -46,7 +48,7 @@ may refuse one of them with `integrity.not_unique`: call it again, no number is 
 
 Reminder fees are claims of their own. Unless `fees` is `false`, those of this invoice are taken back as
 well; fees of reminders that never went out always are. The schedule `reverseFees` (every five
-minutes) books them back and clears `Reminder.feeToReverse`. It also does so for reminders taken back
+minutes, up to 8 at a time) books them back and clears `Reminder.feeToReverse`. It also does so for reminders taken back
 because the invoice was paid or by hand. Without an open fiscal year for today it waits.
 
 The answer names the `cancellation` and its `number`. `send` is true if the invoice had gone out: then

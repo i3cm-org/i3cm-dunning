@@ -1823,3 +1823,33 @@ fn goods_not_handed_out_yet_are_dropped() {
     assert_eq!(out["handOver"]["cancelled"], 1);
     assert_eq!(w.calls.borrow().last().unwrap(), &json!({ "concerns": d }));
 }
+
+#[test]
+fn a_long_invoice_is_taken_back_by_sums() {
+    let w = World::new();
+    let mut lines = vec![("3", "33.335", "rev19"); 40];
+    lines.extend(vec![("1", "20", "rev0"); 30]);
+    let d = w.draft(&lines);
+    let l = first_end(&w.view(&d), "lines").unwrap();
+    w.set(&l, LINE, json!({ "priceIncludesTax": true }));
+    w.run(issue::issue, json!({ "id": d }));
+    let out = w.run(cancel::cancel, json!({ "id": d, "reason": "x" }));
+    let c = w.view(out["cancellation"].as_str().unwrap());
+    let written: Vec<_> = c["references"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            let v = w.view(l.as_str().unwrap());
+            let mut p = part(&v, LINE).unwrap().clone();
+            assert_eq!(p["description"], "R-2027-0001");
+            assert_eq!(p["quantity"], "-1");
+            p.insert("quantity".into(), json!("1"));
+            (0, p, first_end(&v, "account").unwrap())
+        })
+        .collect();
+    assert_eq!(written.len(), 3);
+    let sums = issue::sums(&As(&w, true), &written).unwrap();
+    assert_eq!(w.attr(&d, INVOICE, "net"), money::money(sums.net, "EUR"));
+    assert_eq!(w.attr(&d, INVOICE, "tax"), money::money(sums.tax, "EUR"));
+}

@@ -64,6 +64,7 @@ struct World {
     today: RefCell<String>,
     counter: Cell<u32>,
     clerk: Cell<bool>,
+    author: Cell<bool>,
     issuer: Cell<bool>,
     /// Is `stock` active, and what was it asked for?
     stock: Cell<bool>,
@@ -84,6 +85,7 @@ impl World {
             today: RefCell::new("2027-01-10".into()),
             counter: Cell::new(0),
             clerk: Cell::new(true),
+            author: Cell::new(true),
             issuer: Cell::new(true),
             stock: Cell::new(false),
             calls: RefCell::default(),
@@ -490,6 +492,7 @@ impl Host for As<'_> {
             "freeze" => self.0.issuer.get(),
             "write" => id != "elsewhere",
             "create@invoicing:PaymentsMark" => self.0.clerk.get(),
+            "create@invoicing:Invoice" => self.0.author.get(),
             other => panic!("may {other}"),
         })
     }
@@ -1955,6 +1958,19 @@ fn a_prepared_entry_that_does_not_fit_goes_on_waiting() {
     w.waiting("elsewhere", "1.00", &[("1.00", "rev0")]);
     w.waiting("tax", "15.00", &[("12.50", "rev19"), ("2.50", "vat19")]);
     w.waiting("norevenue", "5.00", &[("5.00", "vat19")]);
+    // the right amount, but on an account that is not the one for VAT
+    w.put(
+        "deposits",
+        ACCOUNT,
+        json!({ "number": "1732", "kind": "liability" }),
+    );
+    w.waiting(
+        "deposit",
+        "119.00",
+        &[("100.00", "rev19"), ("19.00", "deposits")],
+    );
+    w.waiting("backwards", "5.00", &[("5.00", "rev0")]);
+    w.set("backwards", ENTRY, json!({ "serviceEnd": "2026-12-31" }));
     w.waiting("bare", "5.00", &[("5.00", "rev0")]);
     w.set(
         "bare",
@@ -1965,7 +1981,7 @@ fn a_prepared_entry_that_does_not_fit_goes_on_waiting() {
     let before = w.objects.borrow().clone();
     let out = w.run(
         run::issue_waiting,
-        json!({ "ids": ["elsewhere", "tax", "norevenue", "gone", "bare"] }),
+        json!({ "ids": ["elsewhere", "tax", "norevenue", "gone", "bare", "deposit", "backwards"] }),
     );
     let why: Vec<&Value> = out["skipped"]
         .as_array()
@@ -1980,10 +1996,19 @@ fn a_prepared_entry_that_does_not_fit_goes_on_waiting() {
             ["booking"],
             ["booking"],
             ["unreadable"],
-            ["customer.city", "serviceStart", "text"]
+            ["customer.city", "serviceStart", "text"],
+            ["booking"],
+            ["customer.city", "servicePeriod"]
         ])
     );
     assert_eq!(before, *w.objects.borrow());
+    // who may write no invoice at all is told nothing about the customer
+    w.author.set(false);
+    assert_eq!(
+        w.fails(run::issue_waiting, json!({ "ids": ["bare"] }))["error_id"],
+        "invoicing.not_allowed"
+    );
+    w.author.set(true);
     w.set("erika", DEBTOR, json!({ "city": "Berlin" }));
     w.waiting("good", "5.00", &[("5.00", "rev0")]);
     w.issuer.set(false);

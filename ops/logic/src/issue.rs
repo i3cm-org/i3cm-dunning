@@ -191,7 +191,7 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
 }
 
 /// The account VAT of a rate is booked on.
-fn tax_account(sys: &dyn Host, rate: i128) -> Result<Option<String>, String> {
+pub(crate) fn tax_account(sys: &dyn Host, rate: i128) -> Result<Option<String>, String> {
     for id in find(sys, TAX_ACCOUNT, None, 500)? {
         let v = sys.get(&id)?;
         if part(&v, TAX_ACCOUNT).is_some_and(|t| parse_value(&t["rate"]) == Ok(rate)) {

@@ -90,8 +90,6 @@ export class WaitingElement extends I3cmElement {
       this.count();
     } }) as HTMLInputElement;
     all.checked = true;
-    this.day.value = new Date().toLocaleDateString("sv-SE");
-    this.day.max = this.day.value;
     this.start.textContent = this.text("issue");
     this.stop.textContent = this.text("stop");
     this.stop.hidden = true;
@@ -112,6 +110,8 @@ export class WaitingElement extends I3cmElement {
   }
 
   private count(): void {
+    // while it runs, the sum says what was started
+    if (this.running) return void (this.start.disabled = true);
     const sums = new Map<string, number>();
     const chosen = this.chosen();
     for (const r of chosen) sums.set(r.currency, (sums.get(r.currency) ?? 0) + r.cents);

@@ -96,6 +96,13 @@ test("one bad entry does not stop the others, any other error ends the run", asy
     return { issued: some.map((id) => ({ id, number: "R" })), skipped: [], left: [] };
   }, { answer: (a) => got.push(...a.issued.map((x) => x.id)), failed: () => assert.fail("told as failed"), going: () => true });
   assert.deepEqual(got, ["a", "b"]);
+  // what would meet every entry is asked once
+  let calls = 0;
+  await assert.rejects(issueAll(ids, async () => {
+    calls += 1;
+    throw Object.assign(new Error("no"), { status: 422, error_id: "invoicing.bad_date" });
+  }, { answer: () => {}, failed: () => assert.fail("told as failed"), going: () => true }));
+  assert.equal(calls, 1);
   let asked = 0;
   await issueAll(ids, async (some) => ({ issued: [], skipped: some.map((id) => ({ id, why: [] })), left: [] }), { answer: () => { asked += 1; }, failed: () => {}, going: () => asked < 1 });
   assert.equal(asked, 1);

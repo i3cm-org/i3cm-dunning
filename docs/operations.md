@@ -27,7 +27,7 @@ A block is set by attaching `invoicing:DunningBlock` (`blockReason`, `blockedUnt
 or a person or company.
 
 `issue` refuses invoice dates in the future. When two invoices are issued at the same moment, the kernel
-may refuse one of them with `integrity.not_unique`: call it again, no number is lost.
+may refuse one of them with `value.not_unique`: call it again, no number is lost.
 
 `dunningState` names the customer only to callers who may read the person or company.
 
@@ -40,7 +40,8 @@ written with the caller's rights: besides `issuer` they need a desk of `accounti
 `accounting:chief`. Posting date, fiscal year, text and lines stay as they were prepared.
 
 - Each credit line on a revenue account becomes a position with the text of the entry. The other
-  credit lines have to be the VAT on them, up to a cent per rate; the invoice shows what is booked.
+  credit lines have to be the VAT on them, on the accounts of the settings (`TaxAccount`) and up to a cent
+  per rate; the invoice shows what is booked.
 - The invoice is due after the payment period of the customer group, or on the entry's `dueDate` if
   that is later.
 - One call issues up to 8 invoices and stops after three seconds. It answers `issued`
@@ -50,8 +51,10 @@ written with the caller's rights: besides `issuer` they need a desk of `accounti
 
 `why` lists reasons. `notWaiting`: the entry is finalized or not marked. `notAllowed`, `unreadable`: rights are
 missing. `booking`: not exactly one debit line on an account with open items, no revenue, or amounts
-that do not fit. Everything else names what is missing: `text`, `serviceStart` (`serviceEnd` will do), or
+that do not fit. `servicePeriod`: it ends before it starts. Everything else names what is missing: `text`, `serviceStart` (`serviceEnd` will do), or
 fields of `customer` and `issuer` as `issue` does. A skipped entry goes on waiting.
+
+An entry at the desk of a module's account has to name in `issuedBy` who caused it, or `accounting` refuses it.
 
 ## Cancelling
 
@@ -68,6 +71,10 @@ In one order `cancel`
   have not gone out;
 - drops the goods at `stock` that were not handed out yet. What the customer has already is not back
   in the stock by this: book it with `stock:receive` when it returns.
+
+The reversal of a booking lies where the booking lies: for a prepared entry at the desk it was prepared at. It
+is written by the module's account and names in `issuedBy` who cancelled. The module that prepared the
+entry is not told; it can see the reversal at its entry (`reversedBy`).
 
 Reminder fees are claims of their own. Unless `fees` is `false`, those of this invoice are taken back as
 well; fees of reminders that never went out always are. The schedule `reverseFees` (every five

@@ -3,10 +3,11 @@
 //! books here what they could not book in `accounting`.
 
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use crate::dunning::{BUDGET, PORTION};
-use crate::issue::{Sums, buyer, sums};
+use crate::issue::{Sums, buyer, sums, tax_account};
 use crate::money::{CENT, format_decimal, money, parse_money};
 use crate::state::books;
 use crate::{
@@ -54,6 +55,9 @@ pub fn issue_waiting(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = host.system()?;
     let sys = sys.as_ref();
     let room = module_room(sys)?;
+    if !host.may(&room, &format!("create@{INVOICE}"))? {
+        return Err(not_allowed("issue invoices"));
+    }
     let date = day(params, "date", &sys.today()?)?;
     let prefix = books(sys)?.invoice_prefix;
     let (mut issued, mut skipped, mut left) = (vec![], vec![], vec![]);
@@ -105,8 +109,15 @@ fn read(
     if service.is_none() {
         missing.push("serviceStart");
     }
-    let (mut claims, mut total, mut other, mut currency) = (0, 0, 0, None);
+    if let (Some(first), Some(last)) = (text(entry, "serviceStart"), text(entry, "serviceEnd"))
+        && last < first
+    {
+        missing.push("servicePeriod");
+    }
+    let (mut claims, mut total, mut currency) = (0, 0, None);
     let mut lines = vec![];
+    // credit lines that are no revenue, per account: they have to be the VAT
+    let mut others: BTreeMap<String, i128> = BTreeMap::new();
     for l in end_of(host, &view, id, "lines")? {
         let v = host.get(&l)?;
         let (Some(p), Some(account)) = (part(&v, ENTRY_LINE), first_end(&v, "account")) else {
@@ -129,7 +140,7 @@ fn read(
         } else if ledger.and_then(|a| text(a, "kind")) == Some("revenue") {
             lines.push((amount, account));
         } else {
-            other += amount;
+            *others.entry(account).or_default() += amount;
         }
     }
     let positions: Vec<(i64, Map<String, Value>, String)> = lines
@@ -147,10 +158,24 @@ fn read(
         Ok(s) if claims == 1 && !lines.is_empty() => s,
         _ => return no("booking"),
     };
-    if (found.tax - other).abs() > CENT * found.taxes.len() as i128 || found.net + other != total {
+    // rates may share an account: what is expected there, and by how much it may differ
+    let mut expected: BTreeMap<String, (i128, i128)> = BTreeMap::new();
+    for (rate, tax) in &found.taxes {
+        let Some(account) = tax_account(sys, *rate)? else {
+            return no("booking");
+        };
+        let e = expected.entry(account).or_default();
+        *e = (e.0 + tax, e.1 + CENT);
+    }
+    let booked: i128 = others.values().sum();
+    let fits = others.keys().all(|a| expected.contains_key(a))
+        && expected.iter().all(|(a, (tax, spare))| {
+            (others.get(a).copied().unwrap_or_default() - tax).abs() <= *spare
+        });
+    if !fits || found.net + booked != total {
         return no("booking");
     }
-    found.tax = other;
+    found.tax = booked;
     let (Some(customer), Some(subject), Some(first), true) =
         (customer, subject, service, missing.is_empty())
     else {

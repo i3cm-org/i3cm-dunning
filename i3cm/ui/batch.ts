@@ -5,13 +5,16 @@ export interface Answer {
   left: string[];
 }
 
+/** Refusals of the call itself, whatever entries it names. */
+const GENERAL = ["not_allowed", "bad_date", "no_room", "missing_parameter"].map((e) => `invoicing.${e}`);
+
 /** How many entries go into one call. */
 export const PORTION = 8;
 
 /**
  * Issues all of `ids` in calls of a few each. One bad entry makes a call fail as a whole: its entries
  * are then tried one by one, and only the bad one is told to `failed`. A conflict is tried once more:
- * somebody else may have taken the same number at the same moment. An error that is not about an
+ * somebody else may have taken the same number at the same moment. An error that would meet every
  * entry ends the run. `going` is asked before every call.
  */
 export async function issueAll(
@@ -31,7 +34,8 @@ export async function issueAll(
       again = false;
       if (alone > 0) alone -= 1;
     } catch (e) {
-      const status = (e as { status?: number }).status;
+      const { status, error_id: id } = e as { status?: number; error_id?: string | null };
+      if (GENERAL.includes(id ?? "")) throw e;
       if (some.length > 1) {
         alone = some.length;
         continue;

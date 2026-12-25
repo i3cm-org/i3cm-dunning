@@ -10,7 +10,7 @@ use crate::{
 
 /// The invoice an open item comes from, over its line and entry. `None` for any other item, also
 /// for one that cannot be read: the order belongs to somebody else and must not fail here.
-fn invoice_of(sys: &dyn Host, view: &Value) -> Option<String> {
+pub(crate) fn invoice_of(sys: &dyn Host, view: &Value) -> Option<String> {
     let line = sys.get(&first_end(view, "line")?).ok()?;
     part(&line, ENTRY_LINE)?;
     first_end(&sys.get(&first_end(&line, "entry")?).ok()?, "invoice")
@@ -166,7 +166,7 @@ pub fn mark_returned(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let today = sys.today()?;
     let date = day(params, "date", &today)?;
     let (mut state, reminder) = letter(sys, id)?;
-    if state.cleared {
+    if state.cleared || state.reversed {
         return Ok(json!({ "id": id, "changed": false }));
     }
     let mut ops = vec![];
@@ -249,8 +249,8 @@ pub fn take_over(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let today = sys.today()?;
     day(params, "sentOn", &today)?;
     let it = part(&view, OPEN_ITEM).ok_or_else(|| crate::state::not_an_item(id))?;
-    if text(it, "status") == Some("cleared") {
-        return Err(wrong_state(id, "the open item is settled"));
+    if text(it, "status") == Some("cleared") || it.get("reversed") == Some(&json!(true)) {
+        return Err(wrong_state(id, "the open item is settled or cancelled"));
     }
     if State::load(sys, id)?.billed {
         return Err(wrong_state(id, "the open item is looked after already"));
@@ -267,7 +267,9 @@ pub fn take_over(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     if let Some(i) = invoice {
         let v = host.get(i)?;
-        if !part(&v, INVOICE).is_some_and(|p| text(p, "status") == Some("issued")) {
+        if !part(&v, INVOICE).is_some_and(|p| {
+            text(p, "status") == Some("issued") && text(p, "kind") == Some("invoice")
+        }) {
             return Err(error(
                 "invoicing.not_an_invoice",
                 422,

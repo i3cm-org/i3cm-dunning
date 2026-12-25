@@ -119,6 +119,8 @@ pub struct State {
     pub open: i128,
     pub currency: String,
     pub cleared: bool,
+    /// The booking behind it was taken back; `cleared` does not mean paid then.
+    pub reversed: bool,
     pub due: String,
     pub debtor: Option<String>,
     /// Attached at all: other items are none of this module's business.
@@ -237,6 +239,7 @@ impl State {
             open,
             currency,
             cleared: text(it, "status") == Some("cleared"),
+            reversed: it.get("reversed") == Some(&json!(true)),
             due: text(it, "dueDate").unwrap_or_default().to_string(),
             billed: billing.is_some(),
             sent: day(BILLING, "sentOn"),
@@ -310,7 +313,12 @@ impl State {
     /// Day and stage of the next step; a stage beyond the last one is the decision how to go on.
     /// `None` while a letter is on its way, or when nothing more is to be done.
     pub fn next_step(&self) -> Option<(String, i64)> {
-        if self.cleared || self.decision || self.outside || self.pending().next().is_some() {
+        if self.cleared
+            || self.reversed
+            || self.decision
+            || self.outside
+            || self.pending().next().is_some()
+        {
             return None;
         }
         let invoice_sent = self.sent.as_ref()?;
@@ -351,7 +359,9 @@ impl State {
     pub fn reconcile(&self, today: &str) -> Vec<Value> {
         let mut ops = vec![];
         let item = &self.item;
-        let waiting = self.billed && (self.sent.is_none() || self.pending().next().is_some());
+        let waiting = self.billed
+            && !self.reversed
+            && (self.sent.is_none() || self.pending().next().is_some());
         if waiting && !self.dispatching {
             ops.push(json!({ "op": "attach", "id": item, "type": DISPATCHING, "values": { "dispatchingSince": today } }));
         }
@@ -386,6 +396,26 @@ impl State {
             }
             ops.push(json!({ "op": "update", "id": r.id, "types": { REMINDER: values } }));
         }
+        ops
+    }
+
+    /// The claim is paid or cancelled: end its block, plan and open decision, and take back the
+    /// reminders that have not gone out.
+    pub fn close(&mut self, today: &str) -> Vec<Value> {
+        let why = if self.reversed { "cancelled" } else { "paid" };
+        let mut ops = vec![];
+        for (on, t) in [
+            (self.item_block.is_some(), BLOCK),
+            (self.decision, DECISION),
+            (self.outside, OUTSIDE),
+        ] {
+            if on {
+                ops.push(json!({ "op": "detach", "id": self.item, "type": t }));
+            }
+        }
+        (self.item_block, self.decision, self.outside) = (None, false, false);
+        ops.extend(self.end_plan(today, why));
+        ops.extend(self.withdraw_pending(why));
         ops
     }
 

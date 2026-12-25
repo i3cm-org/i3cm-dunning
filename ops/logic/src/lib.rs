@@ -9,6 +9,7 @@
 
 pub mod articles;
 pub mod billing;
+pub mod cancel;
 pub mod dates;
 pub mod dunning;
 pub mod entry;

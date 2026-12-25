@@ -1,8 +1,8 @@
 /** One input of a form: `name:kind:text`, with `?` after the name if it may stay empty; `text` names
- *  the label and is the name if left out. */
+ *  the label and is the name if left out. A `check` is a tick that is set at first. */
 export interface Field {
   name: string;
-  kind: "text" | "date" | "number";
+  kind: "text" | "date" | "number" | "check";
   optional: boolean;
   text: string;
 }
@@ -15,7 +15,7 @@ export function parseFields(spec: string | null): Field[] {
     const name = optional ? head.slice(0, -1) : head;
     return {
       name,
-      kind: kind === "date" || kind === "number" ? kind : "text",
+      kind: kind === "date" || kind === "number" || kind === "check" ? kind : "text",
       optional,
       text: text ?? name,
     };
@@ -27,6 +27,10 @@ export function readFields(fields: Field[], raw: Record<string, string>): { para
   const params: Record<string, unknown> = {};
   const missing: string[] = [];
   for (const f of fields) {
+    if (f.kind === "check") {
+      params[f.name] = raw[f.name] === "true";
+      continue;
+    }
     const v = (raw[f.name] ?? "").trim();
     if (v === "") {
       if (!f.optional) missing.push(f.name);

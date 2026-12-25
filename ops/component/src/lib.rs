@@ -4,7 +4,7 @@
 wit_bindgen::generate!({ path: "../wit", world: "module" });
 
 use invoicing_logic::{
-    Host, articles, billing, dunning, entry, error, issue, not_available, plan, setup,
+    Host, articles, billing, cancel, dunning, entry, error, issue, not_available, plan, setup,
 };
 use serde_json::{Value, json};
 use std::borrow::Borrow;
@@ -89,7 +89,8 @@ impl Guest for Invoicing {
             "remind" => dunning::remind(&host, &p),
             "settle" => dunning::settle(&host, &p),
             "setup" => setup::setup(&host, &p),
-            "cancel" => not_available("cancelling an invoice", "accounting: cancelling an entry"),
+            "cancel" => cancel::cancel(&host, &p),
+            "reverseFees" => cancel::reverse_fees(&host, &p),
             "startRun" => not_available(
                 "the invoice run",
                 "accounting: entries waiting for an invoice",

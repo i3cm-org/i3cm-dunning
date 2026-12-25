@@ -19,6 +19,8 @@ The module is under development: nothing is released, and names may still change
   price of an article, and issuing notes what is still to be handed out, or takes it out at once.
 - **Exceptions.** A block until a day (for one claim or a whole person or company), instalments, a returned
   letter, claims taken over from before.
+- **Cancelling.** A wrong invoice is taken back in full by a cancellation with a number of its own; what
+  was paid stays with the customer as credit. Then copy the invoice as a draft and write it anew.
 - **The end.** After the last stage somebody decides: remind once more, wait, agree instalments, or
   pursue the claim elsewhere.
 
@@ -30,9 +32,8 @@ the last three days that all payments are booked. Otherwise people would be remi
 | Missing | Until then |
 |---|---|
 | Making the PDF, sending by mail or letter | `markSent` records that a letter went out |
-| Cancelling an issued invoice (`cancel`) | answers `invoicing.not_available` |
+| Noting that a cancellation went out | the answer of `cancel` says whether it has to (`send`) |
 | Issuing many prepared entries at once (`startRun`) | answers `invoicing.not_available` |
-| Reversing the fee of a reminder taken back | the reminder is marked `feeToReverse` |
 | Sets whose parts are taxed differently | a position per part, by hand |
 | Tasks for the clerk | the views `unsent`, `toSend` and `decisions` |
 

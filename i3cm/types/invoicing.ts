@@ -40,6 +40,8 @@ export class Invoice {
   entry?: Ref<JournalEntry, "invoice", "0..1">;
   /** Who issued it; the booking itself is made by the module's account. */
   issuedBy?: Ref<Carrier, "issuedInvoices">;
+  /** For a cancellation: why the invoice is taken back. */
+  cancelReason?: string;
   /** For a cancellation: the invoice it takes back. */
   reverses?: Ref<Invoice, "reversedBy", "0..1">;
 }
@@ -146,7 +148,7 @@ export class Reminder {
   @indexed createdOn!: LocalDate;
   @indexed sentOn?: LocalDate;
   /** Taken back before it went out. */
-  @indexed withdrawnBecause?: Enum<"paid" | "instalments" | "invoiceReturned" | "byHand">;
+  @indexed withdrawnBecause?: Enum<"paid" | "instalments" | "invoiceReturned" | "byHand" | "cancelled">;
   returnedOn?: LocalDate;
   /** The fee is booked but no longer claimed; its booking is still to be reversed in `accounting`. */
   @indexed feeToReverse?: boolean;
@@ -161,7 +163,7 @@ export class InstalmentPlan {
   /** What was open when the plan was agreed; the instalments add up to it. */
   agreedAmount!: Money;
   @indexed endedOn?: LocalDate;
-  endReason?: Enum<"paid" | "missed" | "ended">;
+  endReason?: Enum<"paid" | "missed" | "ended" | "cancelled">;
   planItem!: Ref<OpenItem, "instalmentPlans">;
 }
 

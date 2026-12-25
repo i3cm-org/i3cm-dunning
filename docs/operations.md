@@ -10,6 +10,7 @@ the tenant's time zone.
 | `writeDraft` | `id`?, `version`?, `customer` (for a new one), `subject`?, `serviceStart`?, `serviceEnd`?, `date`?, `dueDate`?, `orderReference`?, `intro`?, `closing`?, `lines: [{id?, description, quantity, unit?, unitPrice, priceIncludesTax?, account}]` | `author` | writes a new draft or changes one, with all its positions; `lines` is the whole list, what is left out is deleted |
 | `preview` | `lines` as above | `author` | what the positions add up to; writes nothing |
 | `copyAsDraft` | `id` of an invoice | `author` | a new draft with the same customer, texts and positions |
+| `cancel` | `id` of an issued invoice, `reason`, `fees`? | `issuer` | takes the invoice back in full; see [Cancelling](#cancelling) |
 | `markSent` | `id`, `date`? | `clerk` | the letter went out: an open item stands for its invoice, or a reminder |
 | `markReturned` | `id`, `date`? | `clerk` | the letter did not arrive; it has to go out again |
 | `withdrawReminder` | `id` of a reminder, `until`, `note`? | `clerk` | takes back a reminder that has not gone out and blocks the claim through `until`; then the stage is due again |
@@ -28,6 +29,37 @@ or a person or company.
 may refuse one of them with `integrity.not_unique`: call it again, no number is lost.
 
 `dunningState` names the customer only to callers who may read the person or company.
+
+## Cancelling
+
+`cancel` needs `accounting` 0.8.0. In one order it
+
+- writes a cancellation: an invoice of the kind `cancellation` with the next number of the same series,
+  dated today, with the same positions at negative quantities and the amounts below zero. Its end
+  `reverses` names the invoice, `cancelReason` says why;
+- books the reversing entry with `accounting:reverse`. The open item is settled and marked `reversed`.
+  What was paid stays with the customer as credit; paying it out is not up to this module;
+- ends the block, the instalments and an open decision at the claim, and takes back reminders that
+  have not gone out;
+- drops the goods at `stock` that were not handed out yet. What the customer has already is not back
+  in the stock by this: book it with `stock:receive` when it returns.
+
+Reminder fees are claims of their own. Unless `fees` is `false`, those of this invoice are taken back as
+well; fees of reminders that never went out always are. The schedule `reverseFees` (every five
+minutes) books them back and clears `Reminder.feeToReverse`. It also does so for reminders taken back
+because the invoice was paid or by hand. Without an open fiscal year for today it waits.
+
+The answer names the `cancellation` and its `number`. `send` is true if the invoice had gone out: then
+the customer needs the cancellation too. The module does not keep track of that yet.
+
+An invoice is cancelled at most once, a cancellation never. To correct an invoice, cancel it, copy
+it with `copyAsDraft` and change the copy.
+
+| Error | Status | When |
+|---|---|---|
+| `invoicing.not_cancellable` | 409 | the invoice is a draft, a cancellation or cancelled already, or its claim comes from another booking |
+| `accounting.already_reversed` | 409 | its booking was reversed in `accounting`, or somebody drafted that |
+| `accounting.no_open_year` | 422 | there is no open fiscal year for today |
 
 ## Goods
 
@@ -63,7 +95,7 @@ where that differs by a cent. Booking them works.
 Two schedules work through portions of 8 open items. `remind` (every five minutes) takes those
 whose day has come and that were not looked at today, and again those that waited for the payments
 once these are confirmed up to today; `settle` (every two minutes) tidies up what
-was paid.
+was paid or cancelled.
 
 The first stage counts from the due date, at the earliest from the day the invoice went out. Each
 further one counts from the day the reminder before went out. While a letter has not gone out,
@@ -88,7 +120,7 @@ also for being reminded again after a payment was taken back. The runs of the sc
 |---|---|
 | page `entry` (author) | a new invoice: customer, dates, positions; the sums while typing |
 | `drafts` | the same editor at the draft; issue, once everything is saved |
-| `invoices` | copy as draft |
+| `invoices` | copy as draft, cancel |
 | `unsent` (invoices to send) | sent today, sent on another day |
 | `toSend` (reminders to send) | sent today, sent on another day, take the reminder back |
 | `reminders` | came back |

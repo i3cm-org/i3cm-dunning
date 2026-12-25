@@ -15,6 +15,7 @@ const REFS: &[(&str, &str, &str)] = &[
         "entries",
     ),
     ("accounting:JournalEntry.debtor", "debtor", "entries"),
+    ("accounting:JournalEntry.reverses", "reverses", "reversedBy"),
     ("accounting:JournalLine.entry", "entry", "lines"),
     ("accounting:JournalLine.account", "account", "lines"),
     ("accounting:OpenItem.line", "line", "openItem"),
@@ -22,6 +23,7 @@ const REFS: &[(&str, &str, &str)] = &[
     ("invoicing:Invoice.customer", "customer", "invoices"),
     ("invoicing:Invoice.entry", "entry", "invoice"),
     ("invoicing:Invoice.issuedBy", "issuedBy", "issuedInvoices"),
+    ("invoicing:Invoice.reverses", "reverses", "reversedBy"),
     ("invoicing:Line.invoice", "invoice", "lines"),
     ("invoicing:Line.account", "account", "invoiceLines"),
     (
@@ -275,6 +277,32 @@ impl World {
             _ => {}
         }
     }
+    /// What `accounting:reverse` does, as far as this module sees it.
+    fn reverse(&self, p: &Value) -> Result<Value, String> {
+        let id = p["id"].as_str().unwrap();
+        let v = self.view(id);
+        if first_end(&v, "reversedBy").is_some() {
+            return Err(error("accounting.already_reversed", 409, "", "", json!({})));
+        }
+        let new = format!("reversal-{id}");
+        self.put(
+            &new,
+            ENTRY,
+            json!({ "status": "finalized", "documentNumber": p["documentNumber"], "postingDate": p["postingDate"], "text": p["reason"] }),
+        );
+        self.link("accounting:JournalEntry.reverses", &new, id);
+        let item = format!("item-{id}");
+        let open = self.attr(&item, OPEN_ITEM, "status") != "cleared";
+        self.set(
+            &item,
+            OPEN_ITEM,
+            json!({ "openAmount": eur("0.00"), "status": "cleared", "reversed": true }),
+        );
+        if open {
+            billing::item_settled(&As(self, true), &json!({ "phase": "after", "id": item }))?;
+        }
+        Ok(json!({ "id": id, "reversal": new, "status": "finalized" }))
+    }
     fn state(&self, item: &str) -> Value {
         self.run(dunning::dunning_state, json!({ "id": item }))
     }
@@ -476,6 +504,7 @@ impl Host for As<'_> {
                     .and_then(Value::as_str)
                     .is_none_or(|c| c < today.as_str()),
                 Some("status = 'open'") => p["status"] == "open",
+                Some("feeToReverse = true") => p.get("feeToReverse") == Some(&json!(true)),
                 Some(s)
                     if s.starts_with(
                         "remindOn <= today() and (checkedOn.empty() or checkedOn < today()",
@@ -511,8 +540,13 @@ impl Host for As<'_> {
         })
     }
     fn call(&self, op: &str, p: &Value) -> Result<Value, String> {
-        assert!(!self.1, "{op} is called as the caller");
+        assert_eq!(self.1, op == "accounting:reverse", "{op} as the wrong one");
         match op {
+            "accounting:reverse" => self.0.reverse(p),
+            "stock:cancelHandOver" => {
+                self.0.calls.borrow_mut().push(p.clone());
+                Ok(json!({ "cancelled": 1 }))
+            }
             "stock:handOver" => {
                 assert_eq!(self.0.view(p["concerns"].as_str().unwrap())["frozen"], true);
                 assert!(
@@ -1599,4 +1633,193 @@ fn the_preview_adds_up_as_the_invoice_does() {
         (&json!("132.62"), &json!("21.39"), &json!("154.01"))
     );
     assert_eq!(w.all(LINE).len(), 0);
+}
+
+#[test]
+fn a_cancelled_invoice_is_taken_back_in_full() {
+    let w = World::new();
+    let d = w.draft(&[("2", "50", "rev19"), ("-1", "10", "rev19")]);
+    assert_eq!(
+        w.fails(cancel::cancel, json!({ "id": d, "reason": "x" }))["error_id"],
+        "invoicing.not_cancellable"
+    );
+    w.run(issue::issue, json!({ "id": d }));
+    let item = w.billing_of(&d);
+    assert_eq!(
+        w.fails(cancel::cancel, json!({ "id": d, "reason": " " }))["error_id"],
+        "invoicing.missing_parameter"
+    );
+    w.issuer.set(false);
+    assert_eq!(
+        w.fails(cancel::cancel, json!({ "id": d, "reason": "x" }))["error_id"],
+        "invoicing.not_allowed"
+    );
+    w.issuer.set(true);
+    w.on("2027-01-12");
+    let out = w.run(
+        cancel::cancel,
+        json!({ "id": d, "reason": "wrong quantity" }),
+    );
+    assert_eq!(
+        (&out["number"], &out["send"]),
+        (&json!("R-2027-0002"), &json!(false))
+    );
+    let c = out["cancellation"].as_str().unwrap();
+    let v = w.view(c);
+    assert_eq!(v["frozen"], true);
+    let p = part(&v, INVOICE).unwrap();
+    for (k, x) in [
+        ("kind", json!("cancellation")),
+        ("status", json!("issued")),
+        ("date", json!("2027-01-12")),
+        ("cancelReason", json!("wrong quantity")),
+        ("net", eur("-90.00")),
+        ("tax", eur("-17.10")),
+        ("total", eur("-107.10")),
+        ("buyerText", w.attr(&d, INVOICE, "buyerText")),
+    ] {
+        assert_eq!(p[k], x, "{k}");
+    }
+    assert_eq!(v["references"]["reverses"], json!([d]));
+    let mut quantities: Vec<Value> = v["references"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| w.attr(l.as_str().unwrap(), LINE, "quantity"))
+        .collect();
+    quantities.sort_by_key(|q| q.as_str().unwrap().to_string());
+    assert_eq!(quantities.len(), 2);
+    assert!(quantities[0].as_str().unwrap().starts_with("-2"));
+    assert!(quantities[1].as_str().unwrap().starts_with('1'));
+    let entry = first_end(&v, "entry").unwrap();
+    assert_eq!(w.attr(&entry, ENTRY, "documentNumber"), "R-2027-0002");
+    assert_eq!(w.attr(&entry, ENTRY, "text"), "R-2027-0001: wrong quantity");
+    // it never went out: nothing is left to send
+    assert!(!has(&w.view(&item), DISPATCHING) && !has(&w.view(&item), NEXT));
+    assert_eq!(w.state(&item)["state"], "cancelled");
+    w.scheduled(dunning::settle);
+    assert!(!has(&w.view(&item), SETTLE) && !has(&w.view(&item), DISPATCHING));
+    for id in [d.as_str(), c] {
+        assert_eq!(
+            w.fails(cancel::cancel, json!({ "id": id, "reason": "x" }))["error_id"],
+            "invoicing.not_cancellable"
+        );
+    }
+    assert_eq!(
+        w.fails(issue::copy_as_draft, json!({ "id": c }))["error_id"],
+        "invoicing.not_an_invoice"
+    );
+    w.run(issue::copy_as_draft, json!({ "id": d }));
+}
+
+/// An invoice with a reminder that went out and one that did not, each with a fee.
+fn reminded_twice(w: &World) -> (String, String, String, String) {
+    for s in w.all(STAGE) {
+        w.set(&s, STAGE, json!({ "fee": eur("5.00") }));
+    }
+    let item = w.sent();
+    let invoice = first_end(&w.view(&item), "billedInvoice").unwrap();
+    assert_eq!(w.morning("2027-02-07")["written"], 1);
+    let first = w.last_reminder(&item);
+    w.run(billing::mark_sent, json!({ "id": first }));
+    assert_eq!(w.morning("2027-02-21")["written"], 1);
+    let second = w.last_reminder(&item);
+    (invoice, item, first, second)
+}
+
+#[test]
+fn cancelling_ends_dunning_and_the_schedule_books_the_fees_back() {
+    let w = World::new();
+    let (invoice, item, first, second) = reminded_twice(&w);
+    let out = w.run(cancel::cancel, json!({ "id": invoice, "reason": "left" }));
+    assert_eq!(out["send"], true);
+    assert_eq!(w.attr(&second, REMINDER, "withdrawnBecause"), "cancelled");
+    let sent = w.view(&first);
+    assert!(
+        !part(&sent, REMINDER)
+            .unwrap()
+            .contains_key("withdrawnBecause")
+    );
+    assert_eq!(
+        w.scheduled(cancel::reverse_fees),
+        json!({ "reversed": 2, "waiting": 0 })
+    );
+    for r in [&first, &second] {
+        assert!(w.attr(r, REMINDER, "feeToReverse").is_null());
+        let fee = first_end(&w.view(r), "feeEntry").unwrap();
+        assert!(first_end(&w.view(&fee), "reversedBy").is_some());
+    }
+    assert_eq!(w.scheduled(cancel::reverse_fees)["reversed"], 0);
+    w.scheduled(dunning::settle);
+    assert_eq!(w.morning("2027-06-01")["written"], 0);
+    assert_eq!(
+        w.run(billing::mark_returned, json!({ "id": item }))["changed"],
+        false
+    );
+}
+
+#[test]
+fn fees_of_reminders_that_went_out_may_stay() {
+    let w = World::new();
+    let (invoice, _, first, second) = reminded_twice(&w);
+    w.run(
+        cancel::cancel,
+        json!({ "id": invoice, "reason": "left", "fees": false }),
+    );
+    // without an open year for today the fees wait, a drafted reversal is left to its author
+    w.set("y27", YEAR, json!({ "status": "closed" }));
+    assert_eq!(w.scheduled(cancel::reverse_fees)["skipped"], "fiscalYear");
+    w.set("y27", YEAR, json!({ "status": "open" }));
+    let fee = first_end(&w.view(&second), "feeEntry").unwrap();
+    w.put("byhand", ENTRY, json!({ "status": "draft" }));
+    w.link("accounting:JournalEntry.reverses", "byhand", &fee);
+    assert_eq!(
+        w.scheduled(cancel::reverse_fees),
+        json!({ "reversed": 0, "waiting": 1 })
+    );
+    w.set("byhand", ENTRY, json!({ "status": "finalized" }));
+    w.scheduled(cancel::reverse_fees);
+    assert!(w.attr(&second, REMINDER, "feeToReverse").is_null());
+    let sent = first_end(&w.view(&first), "feeEntry").unwrap();
+    assert!(first_end(&w.view(&sent), "reversedBy").is_none());
+}
+
+#[test]
+fn a_booking_reversed_in_accounting_ends_dunning_too() {
+    let w = World::new();
+    let item = w.sent();
+    let invoice = first_end(&w.view(&item), "billedInvoice").unwrap();
+    let entry = first_end(&w.view(&invoice), "entry").unwrap();
+    w.run(
+        plan::agree,
+        json!({ "id": item, "count": 2, "first": "2027-02-01" }),
+    );
+    w.reverse(&json!({ "id": entry })).unwrap();
+    w.scheduled(dunning::settle);
+    assert_eq!(w.attr(&w.only(PLAN), PLAN, "endReason"), "cancelled");
+    // the credit was used up and the claim lives again: still nobody is reminded
+    w.pay(&item, "40.00");
+    w.scheduled(dunning::settle);
+    assert!(!has(&w.view(&item), NEXT));
+    assert_eq!(w.state(&item)["state"], "cancelled");
+    assert_eq!(
+        w.fails(
+            plan::agree,
+            json!({ "id": item, "count": 2, "first": "2027-02-01" })
+        )["error_id"],
+        "invoicing.wrong_state"
+    );
+}
+
+#[test]
+fn goods_not_handed_out_yet_are_dropped() {
+    let w = World::new();
+    w.stock.set(true);
+    let d = w.draft(&[("3", "15", "rev0")]);
+    let l = first_end(&w.view(&d), "lines").unwrap();
+    w.set(&l, LINE, json!({ "article": "shirt" }));
+    w.run(issue::issue, json!({ "id": d }));
+    let out = w.run(cancel::cancel, json!({ "id": d, "reason": "x" }));
+    assert_eq!(out["handOver"]["cancelled"], 1);
+    assert_eq!(w.calls.borrow().last().unwrap(), &json!({ "concerns": d }));
 }

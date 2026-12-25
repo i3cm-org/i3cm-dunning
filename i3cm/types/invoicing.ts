@@ -1,4 +1,4 @@
-import { ns, defaultView, partOf, indexed, searchable, unique, requires, requiresAll, iconWeight, Ref, Enum, LocalDate, Money, Int, Decimal, Text } from "@i3cm/lib";
+import { ns, defaultView, partOf, indexed, searchable, unique, identifying, requires, requiresAll, iconWeight, Ref, Enum, LocalDate, Money, Int, Decimal, Text } from "@i3cm/lib";
 import { Carrier, Company, ModuleConfig, Person } from "@i3cm/base";
 import { Account, Debtor, JournalEntry, OpenItem } from "@i3cm/accounting";
 
@@ -12,7 +12,7 @@ export class Invoice {
   @indexed kind!: Enum<"invoice" | "cancellation">;
   @indexed status!: Enum<"draft" | "issued">;
   /** Given on issue; also the document number of the journal entry. */
-  @unique @indexed @searchable number?: string;
+  @unique @identifying @indexed @searchable number?: string;
   /** Invoice date; the day of issue if empty. */
   @indexed date?: LocalDate;
   /** Due date; from the payment period of the customer group if empty. */
@@ -140,7 +140,7 @@ export class Customer {
 /** One reminder for one open item. Written only by the module. */
 @ns("invoicing") @defaultView({ icon: "reminder.svg", views: ["invoicing:reminders"] }) @iconWeight(60)
 export class Reminder {
-  @unique @indexed @searchable number!: string;
+  @unique @identifying @indexed @searchable number!: string;
   @indexed stage!: Int;
   /** What was open when the reminder was written. */
   openAmount!: Money;
@@ -200,10 +200,10 @@ export class Stage {
   fee!: Money;
 }
 
-/** The last number given in a series and year. Written only by the module. */
+/** The last number given in a series and year. Written only by the module. Kept as long as the module is active. */
 @ns("invoicing") @iconWeight(5)
 export class Counter {
-  @unique @indexed series!: string;
+  @unique @identifying @indexed series!: string;
   last!: Int;
 }
 

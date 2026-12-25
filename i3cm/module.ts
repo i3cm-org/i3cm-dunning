@@ -1,6 +1,6 @@
 import type { ProfileDef, FilterDef, OperationDef, HookDef, CarrierDef, ScheduleDef, PageDef } from "@i3cm/lib";
 
-export const module = { name: "invoicing", requires: ["base", "accounting"], version: "0.1.0", minKernel: "0.13.0" };
+export const module = { name: "invoicing", requires: ["base", "accounting"], version: "0.1.0", minKernel: "0.13.0-alpha.3" };
 export const color = { start: 12 };
 export const rooms: string[] = ["invoicing"];
 export const profiles: ProfileDef[] = [
@@ -79,6 +79,7 @@ export const operations: OperationDef[] = [
   { name: "reverseFees", impersonates: ["system"] },
   { name: "guardInvoice", impersonates: ["system"], hookOnly: true },
   { name: "guardMark", hookOnly: true },
+  { name: "guardKept", impersonates: ["system"], hookOnly: true },
   { name: "itemOpened", impersonates: ["system"], hookOnly: true },
   { name: "itemSettled", impersonates: ["system"], hookOnly: true },
   { name: "setup", hookOnly: true },
@@ -91,6 +92,8 @@ export const hooks: HookDef[] = [
   { type: "invoicing:Invoice", on: "link", end: "entry", phase: "before", op: "guardInvoice" },
   { type: "invoicing:Invoice", on: "link", end: "issuedBy", phase: "before", op: "guardInvoice" },
   { type: "invoicing:Invoice", on: "link", end: "reverses", phase: "before", op: "guardInvoice" },
+  { type: "invoicing:Reminder", on: "delete", phase: "before", op: "guardKept" },
+  { type: "invoicing:Counter", on: "delete", phase: "before", op: "guardKept" },
   { type: "invoicing:PaymentsMark", on: "create", phase: "before", op: "guardMark" },
   { filter: "@accounting:unpaid", on: "enter", op: "itemOpened" },
   { filter: "@accounting:unpaid", on: "leave", op: "itemSettled" },
@@ -103,9 +106,9 @@ export const schedules: ScheduleDef[] = [
   { op: "settle", rrule: "FREQ=MINUTELY;INTERVAL=2" },
   { op: "reverseFees", rrule: "FREQ=MINUTELY;INTERVAL=5" },
 ];
-/** `entry`: a new invoice. `waiting`: invoices for entries prepared by other modules. `payments`: the clerk confirms that the payments are booked. */
+/** `main`: a new invoice. `waiting`: invoices for entries prepared by other modules. `payments`: the clerk confirms that the payments are booked. */
 export const pages: PageDef[] = [
-  { name: "entry", level: "work", title: "New invoice", titleKey: "invoicing-page-entry", requires: { profiles: ["author"] } },
-  { name: "waiting", level: "work", title: "Waiting for an invoice", titleKey: "invoicing-page-waiting", requires: { profiles: ["issuer"] } },
-  { name: "payments", level: "work", title: "Payments booked", titleKey: "invoicing-page-payments", requires: { profiles: ["clerk"] } },
+  { name: "main", level: "work", title: "New invoice", titleKey: "invoicing-page-entry", icon: "entry.svg", requires: { profiles: ["author"] } },
+  { name: "waiting", level: "work", title: "Waiting for an invoice", titleKey: "invoicing-page-waiting", icon: "waiting.svg", requires: { profiles: ["issuer"] } },
+  { name: "payments", level: "work", title: "Payments booked", titleKey: "invoicing-page-payments", icon: "payments.svg", requires: { profiles: ["clerk"] } },
 ];

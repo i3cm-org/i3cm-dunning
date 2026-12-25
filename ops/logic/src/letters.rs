@@ -72,14 +72,7 @@ fn templates_room(sys: &dyn Host) -> Result<String, String> {
 pub fn bring_templates(sys: &dyn Host) -> Result<usize, String> {
     let mut brought = 0;
     for (purpose, name, kind, for_type, title, file) in BROUGHT {
-        if !find(
-            sys,
-            TEMPLATE,
-            Some(&format!("purpose = '{purpose}'")),
-            1,
-        )?
-        .is_empty()
-        {
+        if !find(sys, TEMPLATE, Some(&format!("purpose = '{purpose}'")), 1)?.is_empty() {
             continue;
         }
         let room = templates_room(sys)?;
@@ -184,7 +177,11 @@ fn parties(sys: &dyn Host, customer: &Value) -> Result<Value, String> {
     if text(iss, "iban").is_some() {
         let mut pay = named(
             iss,
-            &[("iban", "iban"), ("bic", "bic"), ("accountName", "accountName")],
+            &[
+                ("iban", "iban"),
+                ("bic", "bic"),
+                ("accountName", "accountName"),
+            ],
         );
         pay.insert("means".into(), json!("58"));
         out["payment"] = Value::Object(pay);
@@ -234,8 +231,8 @@ fn amounts(sys: &dyn Host, id: &str, view: &Value) -> Result<Value, String> {
             Some(c) => (
                 c,
                 p.get("taxRate"),
-                text(p, "exemptionReason").or(text(a, "exemptionReason")
-                    .filter(|_| text(a, "vatCategory") == Some(c))),
+                text(p, "exemptionReason")
+                    .or(text(a, "exemptionReason").filter(|_| text(a, "vatCategory") == Some(c))),
             ),
             None => (
                 text(a, "vatCategory").ok_or_else(|| unfit("an account has no VAT category"))?,
@@ -405,7 +402,8 @@ fn invoice_data(sys: &dyn Host, id: &str, view: &Value) -> Result<Value, String>
             "paymentTerms".into(),
             json!(format!("Storno der Rechnung {number}")),
         );
-        out["cancels"] = json!({ "number": number, "date": day, "reason": text(inv, "cancelReason") });
+        out["cancels"] =
+            json!({ "number": number, "date": day, "reason": text(inv, "cancelReason") });
     } else {
         head.insert("type".into(), json!("380"));
         if let Some(d) = text(inv, "dueDate") {

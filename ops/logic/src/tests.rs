@@ -137,7 +137,12 @@ impl World {
         w.attach("erika", DEBTOR, json!({ "street": "Allee 2", "postcode": "10117", "city": "Berlin", "country": "DE", "email": "e@example.org" }));
         w.put("tax19", TAX_ACCOUNT, json!({ "rate": "19" }));
         w.link("invoicing:TaxAccount.taxBookedOn", "tax19", "vat19");
-        for (id, name) in [("root", "root"), ("room-inv", "invoicing"), ("room-tpl", "tpl"), ("other", "tpl")] {
+        for (id, name) in [
+            ("root", "root"),
+            ("room-inv", "invoicing"),
+            ("room-tpl", "tpl"),
+            ("other", "tpl"),
+        ] {
             w.put(id, "base:Room", json!({ "name": name }));
         }
         w.link("base:Room.parent", "room-inv", "root");
@@ -2201,9 +2206,18 @@ fn each_letter_gets_one_document() {
     assert_eq!(data["buyer"]["name"], "Erika Muster");
     assert_eq!(data["invoice"]["type"], "380");
     assert_eq!(data["invoice"]["number"], w.attr(&d, INVOICE, "number"));
-    assert_eq!(money::parse_value(&data["lines"][0]["quantity"]), money::parse_value(&json!("2")));
-    assert_eq!(money::parse_value(&data["lines"][0]["unitPrice"]), money::parse_value(&json!("50")));
-    assert_eq!(money::parse_value(&data["totals"]["taxes"][0]["amount"]), money::parse_value(&json!("19")));
+    assert_eq!(
+        money::parse_value(&data["lines"][0]["quantity"]),
+        money::parse_value(&json!("2"))
+    );
+    assert_eq!(
+        money::parse_value(&data["lines"][0]["unitPrice"]),
+        money::parse_value(&json!("50"))
+    );
+    assert_eq!(
+        money::parse_value(&data["totals"]["taxes"][0]["amount"]),
+        money::parse_value(&json!("19"))
+    );
 
     // the cancellation says the same amounts as a credit note
     w.run(cancel::cancel, json!({ "id": d, "reason": "wrong" }));
@@ -2212,25 +2226,43 @@ fn each_letter_gets_one_document() {
     let p = paper(&w, &c);
     assert_eq!(p["letterKind"], "cancellation");
     assert_eq!(p["data"]["invoice"]["type"], "381");
-    assert_eq!(p["data"]["cancels"]["number"], w.attr(&d, INVOICE, "number"));
+    assert_eq!(
+        p["data"]["cancels"]["number"],
+        w.attr(&d, INVOICE, "number")
+    );
     assert_eq!(p["data"]["lines"], data["lines"]);
 }
 
 #[test]
 fn end_prices_are_written_net_for_the_electronic_invoice() {
     let w = World::new();
-    let d = w.draft(&[("1", "10", "rev19"), ("1", "5", "rev19"), ("1", "-1", "rev19")]);
+    let d = w.draft(&[
+        ("1", "10", "rev19"),
+        ("1", "5", "rev19"),
+        ("1", "-1", "rev19"),
+    ]);
     for i in 0..3 {
-        w.set(&format!("{d}l{i}"), LINE, json!({ "priceIncludesTax": true }));
+        w.set(
+            &format!("{d}l{i}"),
+            LINE,
+            json!({ "priceIncludesTax": true }),
+        );
     }
     w.run(issue::issue, json!({ "id": d }));
     let out = w.scheduled(letters::letters);
     assert_eq!(out["requested"], 1, "{out}");
     let data = paper(&w, &d)["data"].clone();
     let v = |x: &Value| money::parse_value(x).unwrap();
-    let net: i128 = data["lines"].as_array().unwrap().iter()
-        .map(|l| money::times(v(&l["quantity"]), v(&l["unitPrice"])).unwrap()).sum();
-    assert_eq!(net + v(&data["totals"]["taxes"][0]["amount"]), v(&json!("14")));
+    let net: i128 = data["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| money::times(v(&l["quantity"]), v(&l["unitPrice"])).unwrap())
+        .sum();
+    assert_eq!(
+        net + v(&data["totals"]["taxes"][0]["amount"]),
+        v(&json!("14"))
+    );
     assert_eq!(data["lines"][2]["quantity"], "-1");
     assert_eq!(v(&data["positions"][0]["total"]), v(&json!("10")));
 }
@@ -2251,7 +2283,10 @@ fn a_reminder_gets_a_document_and_a_letter_that_fails_holds_up_none() {
     assert_eq!(out["failed"][0]["id"], first);
     let p = paper(&w, &r);
     assert_eq!(p["letterKind"], "reminder");
-    assert_eq!(p["data"]["reminder"]["number"], w.attr(&r, REMINDER, "number"));
+    assert_eq!(
+        p["data"]["reminder"]["number"],
+        w.attr(&r, REMINDER, "number")
+    );
     assert_eq!(p["data"]["reminder"]["hasFee"], false);
 }
 

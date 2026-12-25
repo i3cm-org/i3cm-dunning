@@ -120,12 +120,12 @@ pub fn add_article(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let account = needs(params, "account")?;
     let quantity = parse_value(&params["quantity"])
         .ok()
-        .filter(|q| *q > 0)
+        .filter(|q| *q > 0 && *q % 1_000_000 == 0)
         .ok_or_else(|| {
             error(
                 "invoicing.bad_quantity",
                 422,
-                "the quantity is not a number above zero",
+                "the quantity is not a number above zero with at most six decimals",
                 "Give it as text, such as \"2\" or \"0.5\".",
                 json!({ "quantity": params["quantity"] }),
             )

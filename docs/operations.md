@@ -59,7 +59,8 @@ where that differs by a cent. Booking them works.
 ## When a claim is reminded
 
 Two schedules work through portions of 8 open items. `remind` (every five minutes) takes those
-whose day has come and that were not looked at today; `settle` (every two minutes) tidies up what
+whose day has come and that were not looked at today, and again those that waited for the payments
+once these are confirmed up to today; `settle` (every two minutes) tidies up what
 was paid.
 
 The first stage counts from the due date, at the earliest from the day the invoice went out. Each

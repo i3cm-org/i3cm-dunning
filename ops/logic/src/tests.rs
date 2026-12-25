@@ -448,11 +448,19 @@ impl Host for As<'_> {
                     .and_then(Value::as_str)
                     .is_none_or(|c| c < today.as_str()),
                 Some("status = 'open'") => p["status"] == "open",
-                Some("remindOn <= today() and (checkedOn.empty() or checkedOn < today())") => {
+                Some(s)
+                    if s.starts_with(
+                        "remindOn <= today() and (checkedOn.empty() or checkedOn < today()",
+                    ) =>
+                {
+                    let waited = s.ends_with(" or heldBecause = 'paymentsNotBooked')");
+                    assert!(waited || s.ends_with("< today())"), "filter {s}");
                     p["remindOn"].as_str().unwrap() <= today.as_str()
-                        && p.get("checkedOn")
+                        && (p
+                            .get("checkedOn")
                             .and_then(Value::as_str)
                             .is_none_or(|c| c < today.as_str())
+                            || waited && p["heldBecause"] == "paymentsNotBooked")
                 }
                 Some(s) if s.starts_with("bookedThrough >= '") => {
                     p["bookedThrough"].as_str().unwrap() >= &s[18..28]
@@ -751,7 +759,15 @@ fn nothing_is_reminded_unless_payments_are_booked() {
     // recent, but not up to the day the reminder fell due
     assert_eq!(w.on("2027-02-08").scheduled(dunning::remind)["held"], 1);
     assert_eq!(w.attr(&item, NEXT, "heldBecause"), "paymentsNotBooked");
-    assert_eq!(w.morning("2027-02-09")["written"], 1);
+    // not again before they are booked, and the same day once they are
+    assert_eq!(w.scheduled(dunning::remind)["held"], 0);
+    w.run(dunning::confirm_payments, json!({}));
+    assert_eq!(w.scheduled(dunning::remind)["written"], 1);
+    assert_eq!(
+        w.scheduled(dunning::remind),
+        json!({ "written": 0, "held": 0 })
+    );
+    w.on("2027-02-09");
     let e = w.fails(dunning::confirm_payments, json!({ "date": "2027-02-10" }));
     assert_eq!(e["error_id"], "invoicing.bad_date");
     let mark = json!({ "phase": "before", "op": { "types": { PAYMENTS: { "bookedThrough": "2027-02-10" } } } });
@@ -1310,7 +1326,13 @@ fn an_article_becomes_a_position() {
             "{article} {account}"
         );
     }
-    for quantity in [json!("0"), json!("-1"), json!("x"), json!(null)] {
+    for quantity in [
+        json!("0"),
+        json!("-1"),
+        json!("x"),
+        json!(null),
+        json!("0.1234567"),
+    ] {
         let mut q = p("shirt", "rev19");
         q["quantity"] = quantity;
         assert_eq!(

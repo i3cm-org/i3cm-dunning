@@ -140,8 +140,8 @@ pub(crate) fn came_back(s: &mut State, reminder: Option<&str>, date: &str) -> Ve
     }
 }
 
-/// Operation `markSent` (`{id, date?}`; an open item for its invoice, or a reminder): the letter
-/// went out. Until the module sends letters itself, a clerk says so.
+/// Operation `markSent` (`{id, date?}`; an open item for its invoice, a reminder, or the note
+/// `LetterMail` of a letter): a clerk says that the letter went out.
 pub fn mark_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = needs(params, "id")?;
     host.get(id)?;
@@ -150,6 +150,14 @@ pub fn mark_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = sys.as_ref();
     let today = sys.today()?;
     let date = day(params, "date", &today)?;
+    let mut of = id.to_string();
+    if has(&sys.get(id)?, crate::dispatch::MAIL) {
+        match crate::dispatch::note_posted(sys, id)? {
+            Some(about) => of = about,
+            None => return Ok(json!({ "id": id, "sentOn": date })),
+        }
+    }
+    let id = of.as_str();
     let (mut state, reminder) = letter(sys, id)?;
     let written = match (&reminder, &state.invoice) {
         (Some(r), _) => part(&sys.get(r)?, REMINDER)

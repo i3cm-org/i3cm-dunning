@@ -18,8 +18,10 @@ pub const MAIL: &str = "invoicing:LetterMail";
 const LOG: &str = "mail:SendLog";
 /// Letters handed over in one run at most.
 const PORTION: usize = 5;
-/// Days a sent mail is looked at once a day for a bounce; `mail` waits 30 days unless told otherwise.
-const WATCH_DAYS: i64 = 35;
+/// Days a sent mail is looked at once a day for a bounce, unless `mail` says how long it waits for one.
+const WATCH_DAYS: i64 = 30;
+/// The largest document handed over, in bytes; `mail` takes about 2 MB in base64.
+const LARGEST: u64 = 1_500_000;
 
 /// The mailbox of the configuration, if there is one.
 pub fn mailbox(sys: &dyn Host) -> Result<Option<String>, String> {
@@ -48,7 +50,9 @@ fn ready(sys: &dyn Host) -> Result<Result<String, &'static str>, String> {
         return Ok(Err("mailbox"));
     };
     let allowed = match first_end(&view, "room") {
-        Some(room) => sys.may(&room, "create@mail:SendRight")?,
+        Some(room) => {
+            sys.may(&room, "create@mail:SendRight")? && sys.may(&room, "create@mail:Mail")?
+        }
         None => false,
     };
     let from = ["sendFrom", "smtpAccount", "account"]
@@ -56,6 +60,8 @@ fn ready(sys: &dyn Host) -> Result<Result<String, &'static str>, String> {
         .find_map(|k| text(m, k));
     Ok(if !allowed {
         Err("right")
+    } else if part(&view, "dms:Channel").and_then(|c| text(c, "state")) == Some("retired") {
+        Err("retired")
     } else if text(m, "smtpServer").is_none() {
         Err("smtp")
     } else if !from.is_some_and(address) {
@@ -240,6 +246,13 @@ fn hand_over(
     let Some(to) = to.filter(|a| address(a)) else {
         return done("byHand", Some("noAddress"), ops);
     };
+    // too large a call would be refused as a whole, and with it every run
+    if sys.get(paper)?["content"]["size"]
+        .as_u64()
+        .is_some_and(|s| s > LARGEST)
+    {
+        return done("failed", Some("tooLarge"), ops);
+    }
     let issuer = match find(sys, ISSUER, None, 1)?.first() {
         Some(i) => part(&sys.get(i)?, ISSUER)
             .and_then(|p| text(p, "name"))
@@ -267,8 +280,14 @@ fn hand_over(
     }
 }
 
-/// Asks `mail` what became of a letter; answers what changed.
-fn follow(sys: &dyn Host, id: &str, today: &str) -> Result<Option<&'static str>, String> {
+/// Asks `mail` what became of a letter; answers what changed. `sure`: the module may read the mailbox, so a
+/// mail it cannot read is gone.
+fn follow(
+    sys: &dyn Host,
+    id: &str,
+    today: &str,
+    sure: bool,
+) -> Result<Option<&'static str>, String> {
     let view = sys.get(id)?;
     let Some(p) = part(&view, MAIL) else {
         return Ok(None);
@@ -279,6 +298,7 @@ fn follow(sys: &dyn Host, id: &str, today: &str) -> Result<Option<&'static str>,
     let mail = match text(p, "mail") {
         // deleted, or no longer to be read: nothing more will be heard of it
         Some(m) if sys.may(m, "read")? => sys.get(m)?,
+        _ if !sure => return Ok(None),
         _ if waiting => {
             write(
                 sys,
@@ -294,6 +314,10 @@ fn follow(sys: &dyn Host, id: &str, today: &str) -> Result<Option<&'static str>,
     let bounced =
         int(&log, "bounces").unwrap_or(0) > 0 || log.get("bouncedAll") == Some(&json!(true));
     let outcome = text(&log, "outcome");
+    let until = match text(&log, "bounceUntil").and_then(|d| d.get(..10)) {
+        Some(d) => d.to_string(),
+        None => dates::add(today, WATCH_DAYS),
+    };
     if waiting && !matches!(outcome, Some("sent" | "failed" | "withdrawn")) {
         return Ok(None);
     }
@@ -346,7 +370,7 @@ fn follow(sys: &dyn Host, id: &str, today: &str) -> Result<Option<&'static str>,
     } else {
         (
             "sent",
-            json!({ "mailState": "sent", "checkedOn": today, "watchUntil": dates::add(today, WATCH_DAYS) }),
+            json!({ "mailState": "sent", "checkedOn": today, "watchUntil": until }),
         )
     };
     ops.push(set(values));
@@ -361,49 +385,82 @@ pub fn dispatch(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     let sys = host.system()?;
     let sys = sys.as_ref();
     module_only(host, sys)?;
-    let mailbox = match ready(sys)? {
-        Ok(m) => m,
-        Err(why) => return Ok(json!({ "off": why })),
-    };
+    let ready = ready(sys)?;
+    if ready == Err("module") {
+        return Ok(json!({ "off": "module" }));
+    }
     let today = sys.today()?;
     let mut out =
         json!({ "sent": 0, "returned": 0, "queued": 0, "failed": 0, "byHand": 0, "dropped": 0 });
     let mut count = |k: &str| out[k] = json!(out[k].as_u64().unwrap_or(0) + 1);
     // new letters first in half the time, so that neither waits for the other for good
-    let mut work: Vec<(String, Option<String>)> = vec![];
-    for id in find(sys, MAIL, Some("mailState = 'again'"), PORTION)? {
-        if let Some(paper) = first_end(&sys.get(&id)?, "mailedPaper") {
-            work.push((paper, Some(id)));
+    if let Ok(mailbox) = &ready {
+        let room = module_room(sys)?;
+        for (i, (paper, old)) in next_letters(sys)?.iter().enumerate() {
+            if i > 0 && started.elapsed() >= BUDGET / 2 {
+                break;
+            }
+            count(hand_over(
+                sys,
+                &room,
+                mailbox,
+                &today,
+                paper,
+                old.as_deref(),
+            )?);
         }
     }
-    let new = find(sys, "dms:Document", Some("@invoicing:toMail"), PORTION)?;
-    work.extend(new.into_iter().map(|p| (p, None)));
-    let room = module_room(sys)?;
-    for (i, (paper, old)) in work.iter().take(PORTION).enumerate() {
-        if i > 0 && started.elapsed() >= BUDGET / 2 {
-            break;
-        }
-        count(hand_over(
-            sys,
-            &room,
-            &mailbox,
-            &today,
-            paper,
-            old.as_deref(),
-        )?);
-    }
+    // also while no more is sent: what was handed over still goes out
     let watched = "mailState = 'sent' and watchUntil >= today() and checkedOn < today()";
     for which in ["mailState = 'queued'", watched] {
         for id in find(sys, MAIL, Some(which), 200)? {
             if started.elapsed() >= BUDGET {
                 break;
             }
-            if let Some(k) = follow(sys, &id, &today)? {
+            if let Some(k) = follow(sys, &id, &today, ready.is_ok())? {
                 count(k);
             }
         }
     }
+    if let Err(why) = ready {
+        out["off"] = json!(why);
+    }
     Ok(out)
+}
+
+/// The next letters to hand over, each with its note if there is one.
+fn next_letters(sys: &dyn Host) -> Result<Vec<(String, Option<String>)>, String> {
+    let mut work: Vec<(String, Option<String>)> = vec![];
+    for id in find(sys, MAIL, Some("mailState = 'again'"), PORTION)? {
+        if let Some(paper) = first_end(&sys.get(&id)?, "mailedPaper") {
+            work.push((paper, Some(id)));
+        }
+    }
+    for paper in find(sys, "dms:Document", Some("@invoicing:toMail"), PORTION)? {
+        // an invoice goes out before its cancellation, if its document is there
+        let view = sys.get(&paper)?;
+        let cancelled = match first_end(&view, "paperInvoice") {
+            Some(i) => first_end(&sys.get(&i)?, "reverses"),
+            None => None,
+        };
+        if let Some(invoice) = cancelled {
+            for p in end_of(sys, &sys.get(&invoice)?, &invoice, "papers")? {
+                let v = sys.get(&p)?;
+                let made =
+                    part(&v, "tpl:Generated").is_some_and(|g| text(g, "generatedAt").is_some());
+                let by_mail =
+                    part(&v, PAPER).is_some_and(|x| x.get("byMail") == Some(&json!(true)));
+                if made && by_mail && first_end(&v, "mails").is_none() {
+                    work.push((p, None));
+                }
+            }
+        }
+        work.push((paper, None));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    work.retain(|(p, _)| seen.insert(p.clone()));
+    work.truncate(PORTION);
+    Ok(work)
 }
 
 /// Operation `sendAgain` (`{id}`; a document of a letter, or its note `LetterMail`): send it by mail
@@ -467,6 +524,41 @@ pub fn send_again(host: &dyn Host, params: &Value) -> Result<Value, String> {
         note(&module_room(sys)?, &paper, old.as_deref(), values),
     )?;
     Ok(json!({ "id": paper, "round": round }))
+}
+
+/// `markSent` for a note about a letter: the claim or reminder it is about, or `None` if nothing follows from
+/// it (a cancellation, a claim that is no more) and only the note was closed.
+pub fn note_posted(sys: &dyn Host, note: &str) -> Result<Option<String>, String> {
+    let view = sys.get(note)?;
+    let state = part(&view, MAIL).and_then(|p| text(p, "mailState"));
+    if !matches!(state, Some("byHand" | "failed" | "returned" | "again")) {
+        return Err(error(
+            "invoicing.wrong_state",
+            409,
+            "the letter does not wait for a person",
+            "Look at the state of the letter first.",
+            json!({ "id": note }),
+        ));
+    }
+    let letter = match first_end(&view, "mailedPaper") {
+        Some(p) => Letter::load(sys, &p)?,
+        None => None,
+    };
+    let mut to = "posted";
+    if let Some(l) = &letter {
+        if l.withdrawn() {
+            to = "dropped";
+        } else if let Some(s) = l.state.as_ref().filter(|_| !l.is_out()) {
+            return Ok(Some(l.reminder().unwrap_or(&s.item).to_string()));
+        }
+    }
+    write(
+        sys,
+        vec![
+            json!({ "op": "update", "id": note, "types": { MAIL: { "mailState": to, "mailProblem": null } } }),
+        ],
+    )?;
+    Ok(None)
 }
 
 /// A clerk said that a letter went out: it no longer waits in the list of those to be sent by hand.

@@ -530,7 +530,7 @@ impl Host for As<'_> {
             "freeze" => self.0.issuer.get(),
             "write" => id != "elsewhere",
             "read" => self.0.objects.borrow().contains_key(id),
-            "create@mail:SendRight" => id == "room-mail",
+            "create@mail:SendRight" | "create@mail:Mail" => id == "room-mail",
             "create@invoicing:InstalmentPlan" => self.0.clerk.get(),
             "create@invoicing:Invoice" => self.0.author.get(),
             other => panic!("may {other}"),
@@ -646,6 +646,11 @@ impl Host for As<'_> {
                 values["template"] = p["template"].clone();
                 self.0.put(&id, letters::PAPER, values);
                 self.0.attach(&id, "dms:Document", json!({}));
+                self.0.attach(
+                    &id,
+                    "tpl:Generated",
+                    json!({ "generatedAt": "2027-01-01T00:00:00Z" }),
+                );
                 for (reference, to) in p["mark"]["links"].as_object().unwrap() {
                     self.0.link(reference, &id, to.as_str().unwrap());
                 }
@@ -2710,4 +2715,67 @@ fn a_reminder_that_went_out_by_mail_starts_the_next_stage() {
     w.scheduled(dispatch::dispatch);
     assert_eq!(w.attr(&r, REMINDER, "sentOn"), "2027-02-20");
     assert_eq!(w.next(&item), ("2027-03-06".into(), 2));
+}
+
+#[test]
+fn an_invoice_goes_out_before_its_cancellation() {
+    for _ in 0..3 {
+        let w = mailing();
+        let d = issued(&w);
+        w.run(cancel::cancel, json!({ "id": d, "reason": "wrong" }));
+        write_letters(&w);
+        assert_eq!(w.scheduled(dispatch::dispatch)["queued"], 2);
+        let of = |i: usize| w.calls.borrow()[i]["items"][0]["subject"].to_string();
+        assert!(of(0).contains("Rechnung R-2027-0001") && of(1).contains("Stornorechnung"));
+    }
+}
+
+#[test]
+fn a_mailbox_out_of_use_or_a_large_document_holds_up_nothing() {
+    let w = mailing();
+    let d = issued(&w);
+    w.scheduled(dispatch::dispatch);
+    w.attach("box", "dms:Channel", json!({ "state": "retired" }));
+    let later = issued(&w);
+    // the one handed over is followed all the same
+    outcome(
+        &w,
+        &d,
+        json!({ "outcome": "sent", "bounceUntil": "2027-01-17T10:00:00Z" }),
+    );
+    let out = w.scheduled(dispatch::dispatch);
+    assert_eq!(
+        (&out["off"], &out["sent"], &out["queued"]),
+        (&json!("retired"), &json!(1), &json!(0))
+    );
+    assert_eq!(
+        w.attr(&mail_of(&w, &d), dispatch::MAIL, "watchUntil"),
+        "2027-01-17"
+    );
+    w.set("box", "dms:Channel", json!({ "state": "active" }));
+    let paper = first_end(&w.view(&later), "papers").unwrap();
+    w.objects.borrow_mut().get_mut(&paper).unwrap()["content"] = json!({ "size": 9_000_000 });
+    assert_eq!(w.scheduled(dispatch::dispatch)["failed"], 1);
+    assert_eq!(mail_state(&w, &later).1.as_deref(), Some("tooLarge"));
+}
+
+#[test]
+fn a_note_is_closed_by_whoever_posted_the_letter() {
+    let w = mailing();
+    w.attach("erika", CUSTOMER, json!({ "way": "letter" }));
+    let d = issued(&w);
+    w.scheduled(dispatch::dispatch);
+    let note = mail_of(&w, &d);
+    w.run(billing::mark_sent, json!({ "id": note }));
+    assert_eq!(w.attr(&w.billing_of(&d), BILLING, "sentOn"), "2027-01-10");
+    assert_eq!(mail_state(&w, &d).0, "posted");
+    let e = w.fails(billing::mark_sent, json!({ "id": note }));
+    assert_eq!(e["error_id"], "invoicing.wrong_state");
+    // a cancellation has no claim
+    w.run(cancel::cancel, json!({ "id": d, "reason": "wrong" }));
+    write_letters(&w);
+    w.scheduled(dispatch::dispatch);
+    let c = first_end(&w.view(&d), "reversedBy").unwrap();
+    w.run(billing::mark_sent, json!({ "id": mail_of(&w, &c) }));
+    assert_eq!(mail_state(&w, &c).0, "posted");
 }

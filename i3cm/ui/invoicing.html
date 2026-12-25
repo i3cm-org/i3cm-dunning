@@ -27,6 +27,7 @@
 </template>
 <template data-aspect="mailings" data-type="invoicing:LetterMail">
   <base-action op="invoicing/sendAgain" params='{"id": "{id}"}'><span data-label="againAction">Send by mail again</span></base-action>
+  <base-action op="invoicing/markSent" params='{"id": "{id}"}' data-confirm-label="invoicing-confirm-posted" confirm="Did this letter go out by post today?"><span data-label="postedAction">Went out by post</span></base-action>
 </template>
 <template data-aspect="decisions" data-type="invoicing:DecisionDue">
   <invoicing-state></invoicing-state>

@@ -331,3 +331,5 @@ invoicing-mailings--label-mailProblem = Grund
 invoicing-mailings--label-mailedTo = An
 invoicing-mailings--label-handedOn = Am
 invoicing-mailings--label-againAction = Noch einmal per Mail schicken
+invoicing-mailings--label-postedAction = Ging per Post hinaus
+invoicing-confirm-posted = Ging dieser Brief heute per Post hinaus?

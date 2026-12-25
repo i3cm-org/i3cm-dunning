@@ -189,7 +189,8 @@ With the module `mail` the letters go out by themselves. An administrator
 
 Only letters made from then on are sent (`byMail` at `invoicing:Paper`), so older ones never go out all at once.
 The schedule `dispatch` (every minute, up to 5 letters) hands a finished PDF to `mail:sendRendered`. It answers
-`off` with what is missing: `module`, `off` (no mailbox set), `mailbox` (not to be read), `right`, `channel` (`dms:channelReader` is missing), `retired` (the mailbox),
+`off` with what is missing: `module`, `off` (no mailbox set), `mailbox` (not to be read), `right`, `channel` (`dms:channelReader` is missing, or
+the mailbox is no channel of `dms` yet: run `prepareStock` of `mail`), `retired` (the mailbox),
 `smtp`, `sender`. Letters handed over before are followed all the same. 300 letters take about an hour. The text of the mail
 is in German and fixed; the letter itself is the attachment.
 

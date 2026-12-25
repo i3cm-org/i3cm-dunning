@@ -65,8 +65,8 @@ export const filters: Record<string, FilterDef> = {
   reminderUnwritten: { type: "invoicing:Reminder", where: "sentOn.empty() and withdrawnBecause.empty() and papers.empty() and letterHolds.empty()" },
   /** Letters that cannot be written now. */
   lettersHeld: { type: "invoicing:LetterHeld", where: "heldOn.exists()" },
-  /** Finished documents that are to go out by mail. */
-  toMail: { type: "invoicing:Paper", where: "byMail = true and generatedAt.exists() and mails.empty()" },
+  /** Finished documents that are to go out by mail; on the document, where `tpl` marks it as made. */
+  toMail: { type: "dms:Document", where: "byMail = true and generatedAt.exists() and mails.empty()" },
   /** Letters somebody has to look after: not sent, bounced, or to be posted. */
   mailTrouble: { type: "invoicing:LetterMail", where: "mailState = 'failed' or mailState = 'returned' or mailState = 'byHand'" },
   running: { type: "invoicing:InstalmentPlan", where: "endedOn.empty()" },

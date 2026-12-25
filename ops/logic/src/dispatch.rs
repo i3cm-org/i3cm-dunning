@@ -376,7 +376,7 @@ pub fn dispatch(host: &dyn Host, _params: &Value) -> Result<Value, String> {
             work.push((paper, Some(id)));
         }
     }
-    let new = find(sys, PAPER, Some("@invoicing:toMail"), PORTION)?;
+    let new = find(sys, "dms:Document", Some("@invoicing:toMail"), PORTION)?;
     work.extend(new.into_iter().map(|p| (p, None)));
     let room = module_room(sys)?;
     for (i, (paper, old)) in work.iter().take(PORTION).enumerate() {

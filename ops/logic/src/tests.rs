@@ -551,7 +551,8 @@ impl Host for As<'_> {
                 Some("name = 'tpl'") => p["name"] == "tpl",
                 Some(s) if s.starts_with("purpose = '") => p["purpose"] == s[11..s.len() - 1],
                 Some("@invoicing:toMail") => {
-                    p.get("byMail") == Some(&json!(true)) && first_end(&v, "mails").is_none()
+                    let paper = part(&v, letters::PAPER).unwrap();
+                    paper.get("byMail") == Some(&json!(true)) && first_end(&v, "mails").is_none()
                 }
                 Some("mailState = 'again'") => p["mailState"] == "again",
                 Some("mailState = 'queued'") => p["mailState"] == "queued",
@@ -644,6 +645,7 @@ impl Host for As<'_> {
                 values["data"] = p["data"].clone();
                 values["template"] = p["template"].clone();
                 self.0.put(&id, letters::PAPER, values);
+                self.0.attach(&id, "dms:Document", json!({}));
                 for (reference, to) in p["mark"]["links"].as_object().unwrap() {
                     self.0.link(reference, &id, to.as_str().unwrap());
                 }

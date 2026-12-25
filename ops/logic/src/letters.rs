@@ -603,8 +603,16 @@ fn request(
         "reminder" => "invoicing:Paper.paperReminder",
         _ => "invoicing:Paper.paperInvoice",
     };
-    sys.call("tpl:request", &json!({ "template": template, "object": id, "room": room, "data": data,
-        "documentDate": date, "mark": { "type": PAPER, "values": { "letterKind": kind }, "links": { link: id } } }))?;
+    let mut mark = json!({ "letterKind": kind });
+    // only letters made while a mailbox is set go out by mail, never the older ones
+    if crate::dispatch::mailbox(sys)?.is_some() {
+        mark["byMail"] = json!(true);
+    }
+    sys.call(
+        "tpl:request",
+        &json!({ "template": template, "object": id, "room": room, "data": data,
+        "documentDate": date, "mark": { "type": PAPER, "values": mark, "links": { link: id } } }),
+    )?;
     Ok(())
 }
 

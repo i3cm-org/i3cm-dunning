@@ -6,7 +6,7 @@ export const rooms: string[] = ["invoicing"];
 export const profiles: ProfileDef[] = [
   /** Reads invoices, reminders and the state of dunning. */
   { name: "reader", assign: "person", rights: [
-    { sign: "+", art: ["read"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:Paper", "invoicing:LetterHeld", "dms:Document"], room: "invoicing" },
+    { sign: "+", art: ["read"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:Paper", "invoicing:LetterHeld", "invoicing:LetterMail", "dms:Document"], room: "invoicing" },
     { sign: "+", art: ["read"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" } ] },
   /** Writes drafts of invoices. */
   { name: "author", assign: "person", includes: ["invoicing:reader"], rights: [
@@ -32,13 +32,15 @@ export const profiles: ProfileDef[] = [
   /** Only for the module's own account: books issued invoices and reminder fees, keeps the state
    *  of dunning and writes reminders. */
   { name: "keeper", assign: "account",
-    selfService: "the module's account books issued invoices and reminder fees, writes reminders, asks for the documents of letters, brings its templates and keeps the state of dunning at open items",
+    selfService: "the module's account books issued invoices and reminder fees, writes reminders, asks for the documents of letters, hands them to the module mail, brings its templates and keeps the state of dunning at open items",
     rights: [
     { sign: "+", art: ["read", "write", "create"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:Counter", "invoicing:Config", "base:ModuleConfig"], room: "invoicing" },
     { sign: "+", art: ["read"], types: ["invoicing:TaxAccount"], room: "invoicing" },
     { sign: "+", art: ["read", "create"], types: ["dms:Document", "invoicing:Paper"], room: "invoicing" },
     { sign: "+", art: ["create"], types: ["tpl:Rendering"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:LetterHeld"], room: "invoicing" },
+    { sign: "+", art: ["read", "write", "create"], types: ["invoicing:LetterMail"], room: "invoicing" },
+    { sign: "+", art: ["read"], types: ["tpl:Generated"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create"], types: ["tpl:Template", "tpl:Edition"], room: "tpl" },
     { sign: "+", art: ["read"], types: ["tpl:Asset", "tpl:Retired"], room: "tpl" },
     { sign: "+", art: ["read"], types: ["base:Room"], room: "root" },
@@ -63,6 +65,10 @@ export const filters: Record<string, FilterDef> = {
   reminderUnwritten: { type: "invoicing:Reminder", where: "sentOn.empty() and withdrawnBecause.empty() and papers.empty() and letterHolds.empty()" },
   /** Letters that cannot be written now. */
   lettersHeld: { type: "invoicing:LetterHeld", where: "heldOn.exists()" },
+  /** Finished documents that are to go out by mail. */
+  toMail: { type: "invoicing:Paper", where: "byMail = true and generatedAt.exists() and mails.empty()" },
+  /** Letters somebody has to look after: not sent, bounced, or to be posted. */
+  mailTrouble: { type: "invoicing:LetterMail", where: "mailState = 'failed' or mailState = 'returned' or mailState = 'byHand'" },
   running: { type: "invoicing:InstalmentPlan", where: "endedOn.empty()" },
 };
 export const operations: OperationDef[] = [
@@ -88,6 +94,9 @@ export const operations: OperationDef[] = [
   { name: "remind", impersonates: ["system"] },
   { name: "settle", impersonates: ["system"] },
   { name: "letters", impersonates: ["system"] },
+  /* needs `mail` and its profile `sender` for the module's account at the room of the mailbox */
+  { name: "dispatch", impersonates: ["system"] },
+  { name: "sendAgain", impersonates: ["system"] },
   { name: "reverseFees", impersonates: ["system"] },
   { name: "guardInvoice", impersonates: ["system"], hookOnly: true },
   { name: "guardPlan", impersonates: ["system"], hookOnly: true },
@@ -116,6 +125,7 @@ export const hooks: HookDef[] = [
 export const schedules: ScheduleDef[] = [
   { op: "remind", rrule: "FREQ=MINUTELY;INTERVAL=5" },
   { op: "letters", rrule: "FREQ=MINUTELY" },
+  { op: "dispatch", rrule: "FREQ=MINUTELY" },
   { op: "settle", rrule: "FREQ=MINUTELY;INTERVAL=2" },
   { op: "reverseFees", rrule: "FREQ=MINUTELY;INTERVAL=5" },
 ];

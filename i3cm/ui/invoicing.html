@@ -25,6 +25,9 @@
   <invoicing-form op="agreeInstalments" fields="count:number first:date"></invoicing-form>
   <base-action op="invoicing/markReturned" params='{"id": "{id}"}' data-confirm-label="invoicing-confirm-returned" confirm="Did this letter come back? It has to go out again then."><span data-label="returnedAction">Invoice came back</span></base-action>
 </template>
+<template data-aspect="mailings" data-type="invoicing:LetterMail">
+  <base-action op="invoicing/sendAgain" params='{"id": "{id}"}'><span data-label="againAction">Send by mail again</span></base-action>
+</template>
 <template data-aspect="decisions" data-type="invoicing:DecisionDue">
   <invoicing-state></invoicing-state>
   <base-action op="invoicing/decide" params='{"id": "{id}", "answer": "remind"}'><span data-label="remindAction">Remind once more</span></base-action>

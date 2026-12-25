@@ -12,6 +12,31 @@ export class Paper {
   @indexed letterKind!: Enum<"invoice" | "cancellation" | "reminder">;
   paperInvoice?: Ref<Invoice, "papers">;
   paperReminder?: Ref<Reminder, "papers">;
+  /** Made while a mailbox was set: it goes out by mail, unless the customer gets letters. */
+  @indexed byMail?: boolean;
+}
+
+/**
+ * The way of a letter by mail, as the module `mail` tells it. Written only by the module.
+ * `queued`: handed over. `sent`: the mail server took it. `failed`: it did not go out. `returned`:
+ * it bounced. `byHand`: somebody has to print and post it. `posted`: somebody did. `again`: a clerk
+ * wants it sent again. `dropped`: it need not go out.
+ */
+@ns("invoicing") @defaultView({ icon: "dispatch.svg", views: ["invoicing:mailings"] }) @iconWeight(20)
+export class LetterMail {
+  @indexed mailState!: Enum<"queued" | "sent" | "failed" | "returned" | "byHand" | "posted" | "again" | "dropped">;
+  /** Why it failed or is not sent: `noAddress`, `letter`, `withdrawn`, … or the error of `mail`. */
+  mailProblem?: string;
+  @indexed handedOn!: LocalDate;
+  mailedTo?: string;
+  /** Id of the `mail:Mail`. */
+  @indexed mail?: string;
+  /** Counts up when it is sent again. */
+  round!: Int;
+  /** The day the module last looked for a bounce, and the last day it does. */
+  @indexed checkedOn?: LocalDate;
+  @indexed watchUntil?: LocalDate;
+  mailedPaper!: Ref<Paper, "mails">;
 }
 
 /** A letter that cannot be written now, and why. The module tries again the next day. */
@@ -246,6 +271,8 @@ export class Config extends ModuleConfig {
   reminderPrefix?: string;
   /** Below this open amount no reminder is written. */
   smallestAmount?: Money;
+  /** Id of the `mail:Mailbox` letters are sent from; without it none is sent. */
+  mailbox?: string;
   defaultGroup?: Ref<CustomerGroup, "defaultOf">;
   receivables?: Ref<Account, "receivablesOf">;
   feeAccount?: Ref<Account, "feesOf">;

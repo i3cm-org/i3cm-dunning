@@ -98,6 +98,48 @@ fn wrong_state(id: &str, why: &str) -> String {
     )
 }
 
+/// The letter reached the post or the mail server: the invoice, or one of the reminders.
+pub(crate) fn went_out(s: &mut State, reminder: Option<&str>, date: &str) -> Vec<Value> {
+    match reminder {
+        None => {
+            s.sent = Some(date.into());
+            vec![
+                json!({ "op": "update", "id": s.item, "types": { BILLING: { "sentOn": date, "invoiceReturnedOn": null } } }),
+            ]
+        }
+        Some(r) => {
+            for l in s.reminders.iter_mut().filter(|l| l.id == r) {
+                l.sent = Some(date.into());
+            }
+            vec![
+                json!({ "op": "update", "id": r, "types": { REMINDER: { "sentOn": date, "returnedOn": null } } }),
+            ]
+        }
+    }
+}
+
+/// The letter did not arrive; without the invoice no reminder may go out either.
+pub(crate) fn came_back(s: &mut State, reminder: Option<&str>, date: &str) -> Vec<Value> {
+    match reminder {
+        None => {
+            s.sent = None;
+            let mut ops = vec![
+                json!({ "op": "update", "id": s.item, "types": { BILLING: { "sentOn": null, "invoiceReturnedOn": date } } }),
+            ];
+            ops.extend(s.withdraw_pending("invoiceReturned"));
+            ops
+        }
+        Some(r) => {
+            for l in s.reminders.iter_mut().filter(|l| l.id == r) {
+                l.sent = None;
+            }
+            vec![
+                json!({ "op": "update", "id": r, "types": { REMINDER: { "sentOn": null, "returnedOn": date } } }),
+            ]
+        }
+    }
+}
+
 /// Operation `markSent` (`{id, date?}`; an open item for its invoice, or a reminder): the letter
 /// went out. Until the module sends letters itself, a clerk says so.
 pub fn mark_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
@@ -133,11 +175,13 @@ pub fn mark_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
             if state.sent.is_some() {
                 return Err(wrong_state(id, "the invoice went out already"));
             }
-            state.sent = Some(date.clone());
-            ops.push(json!({ "op": "update", "id": id, "types": { BILLING: { "sentOn": date, "invoiceReturnedOn": null } } }));
+            if let Some(i) = &state.invoice {
+                ops.extend(crate::dispatch::posted(sys, i)?);
+            }
+            ops.extend(went_out(&mut state, None, &date));
         }
         Some(r) => {
-            let Some(l) = state.reminders.iter_mut().find(|l| l.id == r) else {
+            let Some(l) = state.reminders.iter().find(|l| l.id == r) else {
                 return Err(wrong_state(id, "the reminder cannot be read"));
             };
             if l.sent.is_some() || l.withdrawn {
@@ -146,8 +190,8 @@ pub fn mark_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
                     "the reminder went out already or was taken back",
                 ));
             }
-            l.sent = Some(date.clone());
-            ops.push(json!({ "op": "update", "id": r, "types": { REMINDER: { "sentOn": date, "returnedOn": null } } }));
+            ops.extend(crate::dispatch::posted(sys, &r)?);
+            ops.extend(went_out(&mut state, Some(&r), &date));
         }
     }
     ops.extend(state.reconcile(&today));
@@ -175,20 +219,14 @@ pub fn mark_returned(host: &dyn Host, params: &Value) -> Result<Value, String> {
             if state.sent.is_none() {
                 return Err(wrong_state(id, "the invoice has not gone out"));
             }
-            state.sent = None;
-            ops.push(json!({ "op": "update", "id": id, "types": { BILLING: { "sentOn": null, "invoiceReturnedOn": date } } }));
-            ops.extend(state.withdraw_pending("invoiceReturned"));
+            ops.extend(came_back(&mut state, None, &date));
         }
         Some(r) => {
-            let Some(l) = state
-                .reminders
-                .iter_mut()
-                .find(|l| l.id == r && l.sent.is_some() && !l.withdrawn)
-            else {
+            let mut all = state.reminders.iter();
+            if !all.any(|l| l.id == r && l.sent.is_some() && !l.withdrawn) {
                 return Err(wrong_state(id, "the reminder has not gone out"));
-            };
-            l.sent = None;
-            ops.push(json!({ "op": "update", "id": r, "types": { REMINDER: { "sentOn": null, "returnedOn": date } } }));
+            }
+            ops.extend(came_back(&mut state, Some(&r), &date));
         }
     }
     ops.extend(state.reconcile(&today));

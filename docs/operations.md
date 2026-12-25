@@ -171,6 +171,36 @@ An electronic invoice needs more than a printed one, so issuing asks for it (`mi
 issuer (`sellerId`, `registration` or a VAT ID), the reason at accounts without VAT (`exemptionReason`), the VAT
 IDs of both sides for reverse charge and the issuer's for exports.
 
+## Sending by mail
+
+With the module `mail` the letters go out by themselves. An administrator
+
+1. gives the account of this module the profile `mail:sender` at the room of one mailbox, and
+2. writes the id of that mailbox to `mailbox` of `invoicing:Config`.
+
+Only letters made from then on are sent (`byMail` at `invoicing:Paper`), so older ones never go out all at once.
+The schedule `dispatch` (every minute, up to 5 letters) hands a finished PDF to `mail:sendRendered`. It answers
+`off` with what is missing: `module`, `off` (no mailbox set), `mailbox` (not to be read), `right`, `smtp`, `sender`.
+
+`invoicing:LetterMail` says what became of a letter:
+
+| `mailState` | Meaning |
+|---|---|
+| `queued` | handed to `mail` |
+| `sent` | the mail server took it; the invoice or reminder gets `sentOn`, and the days to the next stage count |
+| `failed` | it did not go out; `mailProblem` says why |
+| `returned` | it bounced: as `markReturned`, nothing is reminded until it went out again |
+| `byHand` | the customer gets letters (`letter`) or has no mail address (`noAddress`): print and post it, then `markSent` |
+| `posted` | a clerk said that it went out |
+| `again` | a clerk wants it sent once more |
+| `dropped` | it need not go out: the reminder was withdrawn, or it went out before |
+
+Before a reminder goes out the module looks at the claim again; one that was paid, cancelled or blocked meanwhile
+is withdrawn. A bounce is looked for once a day, for 35 days; one that comes later is not noticed. An invoice paid
+before it went out is still sent. The list "Not sent" (filter `mailTrouble`) shows what somebody has to look after.
+`sendAgain {id}` (profile `clerk`; the note or the document) sends a letter once more, to the address the
+customer has now.
+
 ## When a claim is reminded
 
 Two schedules work through portions of 8 open items; a third books fees back (see

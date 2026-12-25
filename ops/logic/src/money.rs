@@ -66,6 +66,12 @@ pub fn round_cents(v: i128) -> i128 {
     div_round(v, CENT) * CENT
 }
 
+/// Round units of 10^-SCALE to thousandths, half away from zero.
+pub fn thousandths(v: i128) -> i128 {
+    let unit = 10i128.pow(SCALE - 3);
+    div_round(v, unit) * unit
+}
+
 /// VAT on `base` at `rate` percent (both in units of 10^-SCALE), rounded once from the exact product
 /// to whole cents, half away from zero. `None` if the product does not fit.
 pub fn vat(base: i128, rate: i128) -> Option<i128> {

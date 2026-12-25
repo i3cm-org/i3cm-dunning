@@ -26,6 +26,11 @@ export class Invoice {
   closing?: Text<"MD">;
   /** ISO 4217 code; EUR if empty. */
   currency?: string;
+  /** The goods were handed out already: `stock` takes them out on issue. Otherwise it notes them as
+   *  still to be handed out. */
+  handedOver?: boolean;
+  /** Id of the `stock:Location` they were taken from. */
+  handedOverFrom?: string;
   /** Name and address of the customer as they were on issue. */
   buyerText?: string;
   net?: Money;
@@ -50,6 +55,8 @@ export class Line {
   /** Price of one unit: net, or an end price with VAT if `priceIncludesTax`. */
   unitPrice!: Decimal<18, 6>;
   priceIncludesTax?: boolean;
+  /** Id of the `catalog:Article` sold; text and price above are copies. */
+  @indexed article?: string;
   account!: Ref<Account, "invoiceLines">;
 }
 

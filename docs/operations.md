@@ -6,6 +6,7 @@ the tenant's time zone.
 | Operation | Parameters | Profile | What it does |
 |---|---|---|---|
 | `issue` | `id` of a draft | `issuer` | numbers, books and freezes the invoice |
+| `addArticle` | `id` of a draft, `article`, `quantity`, `account` | `author` | needs `catalog` and its profile `reader`: a new position with text, unit and price of an article |
 | `copyAsDraft` | `id` of an invoice | `author` | a new draft with the same customer, texts and positions |
 | `markSent` | `id`, `date`? | `clerk` | the letter went out: an open item stands for its invoice, or a reminder |
 | `markReturned` | `id`, `date`? | `clerk` | the letter did not arrive; it has to go out again |
@@ -26,6 +27,24 @@ may refuse one of them with `integrity.not_unique`: call it again, no number is 
 
 `dunningState` names the customer only to callers who may read the person.
 
+## Goods
+
+A position may name an article of `catalog` (`article`). If `stock` is active, `issue` calls
+`stock:handOver` with the articles sold, in the same order:
+
+- Normally `stock` notes them as still to be handed out. The caller needs no profile of `stock`.
+- With `handedOver` and `handedOverFrom` (a `stock:Location`) they leave the stock at once; the caller
+  needs `stock:user`. What is not there stays open, and the invoice is issued all the same.
+
+The answer of `stock` is in `handOver`. Quantities are added up per article, deductions taken off, and
+the sum is rounded to three decimals. Articles that are not kept in stock are passed over.
+
+If `stock` refuses the goods, for instance because an article is gone, the invoice is not issued:
+`invoicing.goods_refused` names the articles and, in `cause`, what `stock` said.
+
+`addArticle` checks that an article with VAT goes to a revenue account with VAT and the other way
+round. It does not know which rate is the reduced one: choose the account accordingly.
+
 ## Rounding
 
 1. Each position, quantity times price, is rounded to cents, half away from zero.
@@ -40,7 +59,8 @@ where that differs by a cent. Booking them works.
 ## When a claim is reminded
 
 Two schedules work through portions of 8 open items. `remind` (every five minutes) takes those
-whose day has come and that were not looked at today; `settle` (every two minutes) tidies up what
+whose day has come and that were not looked at today, and again those that waited for the payments
+once these are confirmed up to today; `settle` (every two minutes) tidies up what
 was paid.
 
 The first stage counts from the due date, at the earliest from the day the invoice went out. Each

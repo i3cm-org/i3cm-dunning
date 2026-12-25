@@ -35,7 +35,13 @@ fn booked_through(sys: &dyn Host, today: &str) -> Result<Option<String>, String>
     Ok(latest)
 }
 
-/// Schedule `remind`: the next portion of items whose day has come and that were not looked at today.
+/// Items whose day has come and that were not looked at today.
+const DUE: &str = "remindOn <= today() and (checkedOn.empty() or checkedOn < today())";
+/// Once the payments are booked up to today, also those that only waited for that. None of them can
+/// be held for it again today, so each is looked at once more at most.
+const DUE_BOOKED: &str = "remindOn <= today() and (checkedOn.empty() or checkedOn < today() or heldBecause = 'paymentsNotBooked')";
+
+/// Schedule `remind`: the next portion of the items that are due.
 pub fn remind(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     let sys = host.system()?;
     let sys = sys.as_ref();
@@ -48,12 +54,8 @@ pub fn remind(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     let Some(booked) = booked_through(sys, &today)? else {
         return Ok(json!({ "skipped": "paymentsNotBooked" }));
     };
-    let due = find(
-        sys,
-        NEXT,
-        Some("remindOn <= today() and (checkedOn.empty() or checkedOn < today())"),
-        PORTION,
-    )?;
+    let which = if booked >= today { DUE_BOOKED } else { DUE };
+    let due = find(sys, NEXT, Some(which), PORTION)?;
     let (mut written, mut held) = (0, 0);
     for item in &due {
         match step(sys, item, &set, &today, &booked)? {

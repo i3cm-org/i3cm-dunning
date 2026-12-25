@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
+use crate::articles;
 use crate::money::{format_decimal, money, parse_value, times, vat, vat_within};
 use crate::state::{Books, books, debtor_name, group_of, makes_items, year_of};
 use crate::{
@@ -306,6 +307,18 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Some(r) if makes_items(sys, r)? => {}
         _ => missing.push("settings.receivables"),
     }
+    // goods: without `stock` there is nothing to hand out
+    let sold = articles::sold(&lines);
+    let stock = !sold.is_empty() && articles::stock_active(sys)?;
+    let from = if stock && inv.get("handedOver") == Some(&json!(true)) {
+        let from = text(inv, "handedOverFrom");
+        if from.is_none() {
+            missing.push("handedOverFrom");
+        }
+        from
+    } else {
+        None
+    };
     let sums = if missing.is_empty() {
         sums(sys, &lines)?
     } else {
@@ -405,10 +418,13 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     ops.push(json!({ "op": "link", "reference": "invoicing:Invoice.issuedBy", "from": id, "to": host.me() }));
     ops.push(json!({ "op": "freeze", "id": id }));
     let done = sys.order(&json!({ "ops": ops, "expectVersions": { id: view["_version"] } }))?;
-    Ok(
-        json!({ "id": id, "number": number, "date": date, "dueDate": due, "total": format_decimal(total),
-        "currency": currency, "entry": done[&name] }),
-    )
+    let mut out = json!({ "id": id, "number": number, "date": date, "dueDate": due,
+        "total": format_decimal(total), "currency": currency, "entry": done[&name] });
+    if stock {
+        // as the caller: taking goods out needs a profile of `stock`, noting them does not
+        out["handOver"] = articles::hand_over(host, id, &sold, from)?;
+    }
+    Ok(out)
 }
 
 /// Operation `copyAsDraft` (`{id}`): a new draft with the same customer, texts and positions.
@@ -455,7 +471,7 @@ pub fn copy_as_draft(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let Some(p) = part(&v, LINE) else { continue };
         let line = local("copy", &l);
         ops.push(json!({ "op": "create", "ref": line, "room": room,
-            "types": { LINE: pick(p, &["position", "description", "quantity", "unit", "unitPrice", "priceIncludesTax"]) } }));
+            "types": { LINE: pick(p, &["position", "description", "quantity", "unit", "unitPrice", "priceIncludesTax", "article",]) } }));
         ops.push(json!({ "op": "link", "reference": "invoicing:Line.invoice", "from": line, "to": copy }));
         if let Some(a) = first_end(&v, "account") {
             ops.push(json!({ "op": "link", "reference": "invoicing:Line.account", "from": line, "to": a }));

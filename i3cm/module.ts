@@ -55,6 +55,8 @@ export const filters: Record<string, FilterDef> = {
 };
 export const operations: OperationDef[] = [
   { name: "issue", impersonates: ["system"] },
+  /* needs `catalog`; `issue` hands goods to `stock` if that is active */
+  { name: "addArticle" },
   { name: "copyAsDraft" },
   { name: "markSent", impersonates: ["system"] },
   { name: "markReturned", impersonates: ["system"] },

@@ -63,6 +63,9 @@ struct World {
     counter: Cell<u32>,
     clerk: Cell<bool>,
     issuer: Cell<bool>,
+    /// Is `stock` active, and what was it asked for?
+    stock: Cell<bool>,
+    calls: RefCell<Vec<Value>>,
 }
 
 struct As<'a>(&'a World, bool);
@@ -80,6 +83,8 @@ impl World {
             counter: Cell::new(0),
             clerk: Cell::new(true),
             issuer: Cell::new(true),
+            stock: Cell::new(false),
+            calls: RefCell::default(),
         };
         w.put(
             "recv",
@@ -443,11 +448,19 @@ impl Host for As<'_> {
                     .and_then(Value::as_str)
                     .is_none_or(|c| c < today.as_str()),
                 Some("status = 'open'") => p["status"] == "open",
-                Some("remindOn <= today() and (checkedOn.empty() or checkedOn < today())") => {
+                Some(s)
+                    if s.starts_with(
+                        "remindOn <= today() and (checkedOn.empty() or checkedOn < today()",
+                    ) =>
+                {
+                    let waited = s.ends_with(" or heldBecause = 'paymentsNotBooked')");
+                    assert!(waited || s.ends_with("< today())"), "filter {s}");
                     p["remindOn"].as_str().unwrap() <= today.as_str()
-                        && p.get("checkedOn")
+                        && (p
+                            .get("checkedOn")
                             .and_then(Value::as_str)
                             .is_none_or(|c| c < today.as_str())
+                            || waited && p["heldBecause"] == "paymentsNotBooked")
                 }
                 Some(s) if s.starts_with("bookedThrough >= '") => {
                     p["bookedThrough"].as_str().unwrap() >= &s[18..28]
@@ -468,6 +481,49 @@ impl Host for As<'_> {
         } else {
             json!({ "items": ids, "next": null })
         })
+    }
+    fn call(&self, op: &str, p: &Value) -> Result<Value, String> {
+        assert!(!self.1, "{op} is called as the caller");
+        match op {
+            "stock:handOver" => {
+                assert_eq!(self.0.view(p["concerns"].as_str().unwrap())["frozen"], true);
+                assert!(
+                    self.0.stock.get(),
+                    "a call to a module that is not active fails the order"
+                );
+                if p["lines"][0]["article"] == "gone" {
+                    return Err(error(
+                        "object.not_found",
+                        404,
+                        "no such object",
+                        "",
+                        json!({}),
+                    ));
+                }
+                if p["lines"][0]["article"] == "twice" {
+                    return Ok(json!({ "handOver": "h0", "repeated": true }));
+                }
+                self.0.calls.borrow_mut().push(p.clone());
+                Ok(json!({ "handOver": "h1" }))
+            }
+            "catalog:articleData" => Ok(
+                json!({ "product": true, "active": p["article"] != "old", "name": "Shirt", "unit": "piece" }),
+            ),
+            "catalog:priceOf" => {
+                let mut v = json!({ "price": { "amount": "15.00", "currency": "EUR" }, "includesTax": true, "taxClass": "standard" });
+                if p["article"] == "set" {
+                    v["items"] = json!([]);
+                }
+                Ok(v)
+            }
+            other => panic!("call {other}"),
+        }
+    }
+    fn modules(&self) -> Result<Value, String> {
+        // installed on the instance all the time, active in the tenant or not
+        Ok(
+            json!([{ "name": "accounting", "active": true }, { "name": "stock", "active": self.0.stock.get() }]),
+        )
     }
     fn rooms(&self) -> Result<Value, String> {
         Ok(json!({ "invoicing": "room-inv" }))
@@ -703,7 +759,15 @@ fn nothing_is_reminded_unless_payments_are_booked() {
     // recent, but not up to the day the reminder fell due
     assert_eq!(w.on("2027-02-08").scheduled(dunning::remind)["held"], 1);
     assert_eq!(w.attr(&item, NEXT, "heldBecause"), "paymentsNotBooked");
-    assert_eq!(w.morning("2027-02-09")["written"], 1);
+    // not again before they are booked, and the same day once they are
+    assert_eq!(w.scheduled(dunning::remind)["held"], 0);
+    w.run(dunning::confirm_payments, json!({}));
+    assert_eq!(w.scheduled(dunning::remind)["written"], 1);
+    assert_eq!(
+        w.scheduled(dunning::remind),
+        json!({ "written": 0, "held": 0 })
+    );
+    w.on("2027-02-09");
     let e = w.fails(dunning::confirm_payments, json!({ "date": "2027-02-10" }));
     assert_eq!(e["error_id"], "invoicing.bad_date");
     let mark = json!({ "phase": "before", "op": { "types": { PAYMENTS: { "bookedThrough": "2027-02-10" } } } });
@@ -1238,4 +1302,118 @@ fn end_prices_are_paid_to_the_cent() {
         let tax = money::vat_within(g, parse_decimal("19").unwrap()).unwrap();
         assert!(tax >= 0 && tax < g);
     }
+}
+
+#[test]
+fn an_article_becomes_a_position() {
+    let w = World::new();
+    let d = w.draft(&[("1", "5", "rev19")]);
+    let p = |article: &str, account: &str| json!({ "id": d, "article": article, "quantity": "4", "account": account });
+    let out = w.run(articles::add_article, p("shirt", "rev19"));
+    assert_eq!(out["position"], 2);
+    let l = out["id"].as_str().unwrap();
+    assert_eq!(w.attr(l, LINE, "description"), "Shirt");
+    assert_eq!(w.attr(l, LINE, "priceIncludesTax"), true);
+    for (article, account) in [
+        ("old", "rev19"),
+        ("set", "rev19"),
+        ("shirt", "rev0"),
+        ("shirt", "recv"),
+    ] {
+        let e = w.fails(articles::add_article, p(article, account));
+        assert_eq!(
+            e["error_id"], "invoicing.article_unfit",
+            "{article} {account}"
+        );
+    }
+    for quantity in [
+        json!("0"),
+        json!("-1"),
+        json!("x"),
+        json!(null),
+        json!("0.1234567"),
+    ] {
+        let mut q = p("shirt", "rev19");
+        q["quantity"] = quantity;
+        assert_eq!(
+            w.fails(articles::add_article, q)["error_id"],
+            "invoicing.bad_quantity"
+        );
+    }
+    // 5.00 + 0.95, and 4 shirts at 15.00 each; without `stock` nothing is handed out
+    let out = w.run(issue::issue, json!({ "id": d }));
+    assert_eq!(out["total"], "65.95");
+    assert!(out["handOver"].is_null() && w.calls.borrow().is_empty());
+    assert_eq!(
+        w.fails(articles::add_article, p("shirt", "rev19"))["error_id"],
+        "invoicing.already_issued"
+    );
+}
+
+#[test]
+fn goods_are_noted_or_handed_out_on_issue() {
+    let w = World::new();
+    w.stock.set(true);
+    let goods = |lines: &[(&str, &str, &str)]| {
+        let d = w.draft(lines);
+        for l in w.view(&d)["references"]["lines"].as_array().unwrap() {
+            w.set(l.as_str().unwrap(), LINE, json!({ "article": "shirt" }));
+        }
+        d
+    };
+    // two positions of one article, a deduction, and more decimals than stock counts
+    let d = goods(&[
+        ("3", "15", "rev0"),
+        ("1.33333", "15", "rev0"),
+        ("-1", "1", "rev0"),
+    ]);
+    w.run(issue::issue, json!({ "id": d }));
+    let asked = w.calls.borrow_mut().pop().unwrap();
+    assert_eq!(
+        asked["lines"],
+        json!([{ "article": "shirt", "quantity": "3.333" }])
+    );
+    assert!(asked["now"].is_null());
+    // handed out already: from where is needed
+    let d = goods(&[("4", "15", "rev0")]);
+    w.set(&d, INVOICE, json!({ "handedOver": true }));
+    assert_eq!(
+        w.fails(issue::issue, json!({ "id": d }))["params"]["missing"],
+        json!(["handedOverFrom"])
+    );
+    w.set(&d, INVOICE, json!({ "handedOverFrom": "shelf" }));
+    assert_eq!(
+        w.run(issue::issue, json!({ "id": d }))["handOver"]["handOver"],
+        "h1"
+    );
+    let asked = w.calls.borrow_mut().pop().unwrap();
+    assert_eq!(
+        (&asked["now"], &asked["location"]),
+        (&json!(true), &json!("shelf"))
+    );
+    // summed first, rounded once
+    let d = goods(&[
+        ("0.3333", "15", "rev0"),
+        ("0.3333", "15", "rev0"),
+        ("0.3334", "15", "rev0"),
+    ]);
+    w.run(issue::issue, json!({ "id": d }));
+    assert_eq!(
+        w.calls.borrow_mut().pop().unwrap()["lines"][0]["quantity"],
+        "1.00"
+    );
+    // what `stock` refuses is told with the articles
+    for article in ["gone", "twice"] {
+        let d = goods(&[("1", "15", "rev0")]);
+        let l = first_end(&w.view(&d), "lines").unwrap();
+        w.set(&l, LINE, json!({ "article": article }));
+        let e = issue::issue(&As(&w, false), &json!({ "id": d })).unwrap_err();
+        let e: Value = serde_json::from_str(&e).unwrap();
+        assert_eq!(e["error_id"], "invoicing.goods_refused");
+        assert_eq!(e["params"]["articles"], json!([article]));
+    }
+    // positions without an article are nobody's goods
+    let d = w.draft(&[("1", "5", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    assert!(w.calls.borrow().is_empty());
 }

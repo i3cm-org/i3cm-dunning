@@ -3,7 +3,7 @@
 
 wit_bindgen::generate!({ path: "../wit", world: "module" });
 
-use invoicing_logic::{Host, billing, dunning, error, issue, not_available, plan, setup};
+use invoicing_logic::{Host, articles, billing, dunning, error, issue, not_available, plan, setup};
 use serde_json::{Value, json};
 use std::borrow::Borrow;
 
@@ -40,6 +40,12 @@ impl<C: Borrow<Connection>> Host for Kernel<C> {
     fn rooms(&self) -> Result<Value, String> {
         parse(self.0.borrow().rooms())
     }
+    fn call(&self, op: &str, params: &Value) -> Result<Value, String> {
+        parse(self.0.borrow().call(op, &params.to_string()))
+    }
+    fn modules(&self) -> Result<Value, String> {
+        parse(self.0.borrow().modules())
+    }
     fn me(&self) -> String {
         self.0.borrow().me()
     }
@@ -60,6 +66,7 @@ impl Guest for Invoicing {
         let host = Kernel(conn);
         let out = match op.as_str() {
             "issue" => issue::issue(&host, &p),
+            "addArticle" => articles::add_article(&host, &p),
             "copyAsDraft" => issue::copy_as_draft(&host, &p),
             "guardInvoice" => issue::guard_invoice(&host, &p),
             "markSent" => billing::mark_sent(&host, &p),

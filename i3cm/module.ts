@@ -12,7 +12,7 @@ export const profiles: ProfileDef[] = [
   { name: "author", assign: "person", includes: ["invoicing:reader"], rights: [
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Invoice", "invoicing:Line"], room: "invoicing" },
     { sign: "+", art: ["read"], types: ["accounting:Account"], room: "accounting" },
-    { sign: "+", art: ["read"], types: ["base:Person", "accounting:Debtor", "invoicing:Customer"], room: "root" } ] },
+    { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "accounting:Debtor", "invoicing:Customer"], room: "root" } ] },
   /** Issues invoices as well. `freeze` says so; a hook lets only the module itself freeze one. */
   { name: "issuer", assign: "person", includes: ["invoicing:author"], rights: [
     { sign: "+", art: ["freeze"], types: ["invoicing:Invoice"], room: "invoicing" } ] },
@@ -39,7 +39,7 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" },
     { sign: "+", art: ["read"], types: ["accounting:OpenItem", "accounting:Account", "accounting:FiscalYear", "accounting:Issuer", "base:ModuleConfig"], room: "accounting" },
     { sign: "+", art: ["read", "write", "create"], types: ["accounting:JournalEntry", "accounting:JournalLine"], room: "accounting" },
-    { sign: "+", art: ["read"], types: ["base:Person", "base:Carrier", "accounting:Debtor", "invoicing:Customer", "invoicing:DunningBlock"], room: "root" } ] },
+    { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier", "accounting:Debtor", "invoicing:Customer", "invoicing:DunningBlock"], room: "root" } ] },
 ];
 export const carriers: CarrierDef[] = [ { name: "system", profiles: ["keeper"] } ];
 export const filters: Record<string, FilterDef> = {

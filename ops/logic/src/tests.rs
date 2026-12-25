@@ -225,6 +225,9 @@ impl World {
     }
     /// A draft with one position per `(quantity, price, account)`.
     fn draft(&self, lines: &[(&str, &str, &str)]) -> String {
+        self.draft_for("erika", lines)
+    }
+    fn draft_for(&self, customer: &str, lines: &[(&str, &str, &str)]) -> String {
         let id = format!("d{}", self.counter.get());
         self.counter.set(self.counter.get() + 1);
         self.put(
@@ -232,7 +235,7 @@ impl World {
             INVOICE,
             json!({ "kind": "invoice", "status": "draft", "serviceStart": "2027-01-01" }),
         );
-        self.link("invoicing:Invoice.customer", &id, "erika");
+        self.link("invoicing:Invoice.customer", &id, customer);
         for (i, (q, p, a)) in lines.iter().enumerate() {
             let l = format!("{id}l{i}");
             self.put(
@@ -1416,4 +1419,31 @@ fn goods_are_noted_or_handed_out_on_issue() {
     let d = w.draft(&[("1", "5", "rev0")]);
     w.run(issue::issue, json!({ "id": d }));
     assert!(w.calls.borrow().is_empty());
+}
+
+#[test]
+fn a_company_is_invoiced_and_blocked_like_a_person() {
+    let w = World::new();
+    w.put("acme", COMPANY, json!({ "name": "Acme GmbH" }));
+    w.attach("acme", DEBTOR, json!({ "contactName": "Kim Beispiel", "street": "Werk 3", "postcode": "10119", "city": "Berlin", "country": "DE", "email": "a@example.org" }));
+    let d = w.draft_for("acme", &[("1", "100", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    assert_eq!(
+        w.attr(&d, INVOICE, "buyerText"),
+        "Acme GmbH\nKim Beispiel\nWerk 3\n10119 Berlin\nDE"
+    );
+    let item = w.billing_of(&d);
+    w.run(billing::mark_sent, json!({ "id": item }));
+    assert_eq!(w.state(&item)["debtor"], "Acme GmbH");
+    w.attach(
+        "acme",
+        BLOCK,
+        json!({ "blockReason": "x", "blockedUntil": "2027-02-20" }),
+    );
+    assert_eq!(w.morning("2027-02-10")["held"], 1);
+    assert_eq!(w.attr(&item, NEXT, "heldBecause"), "blocked");
+    assert_eq!(w.morning("2027-02-21")["written"], 1);
+    // the billing name goes first
+    w.set("acme", DEBTOR, json!({ "name": "Acme Einkauf" }));
+    assert_eq!(w.state(&item)["debtor"], "Acme Einkauf");
 }

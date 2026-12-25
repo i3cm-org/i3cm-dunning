@@ -25,7 +25,7 @@ or a person.
 `issue` refuses invoice dates in the future. When two invoices are issued at the same moment, the kernel
 may refuse one of them with `integrity.not_unique`: call it again, no number is lost.
 
-`dunningState` names the customer only to callers who may read the person.
+`dunningState` names the customer only to callers who may read the person or company.
 
 ## Goods
 
@@ -69,7 +69,7 @@ nothing further is written. `NextReminder.heldBecause` says why a claim was pass
 
 | Value | Meaning |
 |---|---|
-| `blocked` | a block at the claim or the person |
+| `blocked` | a block at the claim, the person or the company |
 | `instalments` | the plan is being kept |
 | `smallAmount` | less is open than `smallestAmount` (1.00 unless set) |
 | `paymentsNotBooked` | payments are not confirmed up to the day it fell due |

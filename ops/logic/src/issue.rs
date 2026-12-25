@@ -397,6 +397,8 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let (name, mut ops) = entry_ops(&entry, &bookings);
     let address: Vec<String> = [
         Some(buyer_name.clone()),
+        // from `accounting` 0.7.0 on
+        text(deb, "contactName").map(String::from),
         text(deb, "street").map(String::from),
         Some(format!(
             "{} {}",

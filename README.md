@@ -16,7 +16,7 @@ The module is under development: nothing is released, and names may still change
   and is never reminded itself.
 - **Articles and goods**, if the modules `catalog` and `stock` are active: a position takes text and
   price of an article, and issuing notes what is still to be handed out, or takes it out at once.
-- **Exceptions.** A block until a day (for one claim or a whole person), instalments, a returned
+- **Exceptions.** A block until a day (for one claim or a whole person or company), instalments, a returned
   letter, claims taken over from before.
 - **The end.** After the last stage somebody decides: remind once more, wait, agree instalments, or
   pursue the claim elsewhere.
@@ -32,7 +32,7 @@ the last three days that all payments are booked. Otherwise people would be remi
 | Cancelling an issued invoice (`cancel`) | answers `invoicing.not_available` |
 | Issuing many prepared entries at once (`startRun`) | answers `invoicing.not_available` |
 | Reversing the fee of a reminder taken back | the reminder is marked `feeToReverse` |
-| Companies as customers | persons only, as in `accounting` |
+| Companies as customers | ready here; needs an `accounting` that lets a company be a debtor (0.7.0) |
 | Sets whose parts are taxed differently | a position per part, by hand |
 | Tasks for the clerk | the views `toSend` and `decisions` |
 

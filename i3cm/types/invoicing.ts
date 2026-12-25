@@ -1,4 +1,4 @@
-import { ns, defaultView, partOf, indexed, searchable, unique, identifying, requires, requiresAll, iconWeight, Ref, Enum, LocalDate, Money, Int, Decimal, Text } from "@i3cm/lib";
+import { ns, defaultView, partOf, indexed, searchable, unique, identifying, requires, requiresAll, iconWeight, noClone, notClonable, Ref, Enum, LocalDate, Money, Int, Decimal, Text } from "@i3cm/lib";
 import { Carrier, Company, ModuleConfig, Person } from "@i3cm/base";
 import { Account, Debtor, JournalEntry, OpenItem } from "@i3cm/accounting";
 import { Document } from "@i3cm/dms";
@@ -7,7 +7,7 @@ import { Document } from "@i3cm/dms";
  * The document of a letter: an invoice, a cancellation or a reminder. The module attaches it when it
  * asks `tpl` for the document; each letter is made once and is then shown, sent and printed from it.
  */
-@ns("invoicing") @requires(Document) @defaultView({ icon: "invoice.svg" }) @iconWeight(20)
+@ns("invoicing") @requires(Document) @defaultView({ icon: "invoice.svg" }) @iconWeight(20) @noClone
 export class Paper {
   @indexed letterKind!: Enum<"invoice" | "cancellation" | "reminder">;
   paperInvoice?: Ref<Invoice, "papers">;
@@ -22,7 +22,7 @@ export class Paper {
  * it bounced. `byHand`: somebody has to print and post it. `posted`: somebody did. `again`: a clerk
  * wants it sent again. `dropped`: it need not go out.
  */
-@ns("invoicing") @defaultView({ icon: "dispatch.svg", views: ["invoicing:mailings"] }) @iconWeight(20)
+@ns("invoicing") @defaultView({ icon: "dispatch.svg", views: ["invoicing:mailings"] }) @iconWeight(20) @notClonable
 export class LetterMail {
   @indexed mailState!: Enum<"queued" | "sent" | "failed" | "returned" | "byHand" | "posted" | "again" | "dropped">;
   /** Why it failed or is not sent: `noAddress`, `letter`, `withdrawn`, … or the error of `mail`. */
@@ -41,7 +41,7 @@ export class LetterMail {
 
 /** A letter that cannot be written now, and why. The module tries again the next day. Once the letter is
  *  written the note stays, without its day and its letter. */
-@ns("invoicing") @defaultView({ icon: "block.svg" }) @iconWeight(20)
+@ns("invoicing") @defaultView({ icon: "block.svg" }) @iconWeight(20) @notClonable
 export class LetterHeld {
   heldReason!: string;
   @indexed heldOn?: LocalDate;
@@ -113,7 +113,7 @@ export class Line {
  * The billing of an open item: which invoice it comes from and when that went out. Attached by the
  * module when the item of an issued invoice is made, or when a clerk takes an older claim over.
  */
-@ns("invoicing") @requires(OpenItem) @defaultView({ icon: "billing.svg" }) @iconWeight(20)
+@ns("invoicing") @requires(OpenItem) @defaultView({ icon: "billing.svg" }) @iconWeight(20) @noClone
 export class Billing {
   /** The day the invoice went out; empty while it has not, or when it did not arrive. */
   @indexed sentOn?: LocalDate;
@@ -128,7 +128,7 @@ export class Billing {
 
 /** Work mark: the next step of dunning for an open item. A stage beyond the last one of the
  *  customer group stands for the decision how to go on. */
-@ns("invoicing") @requiresAll(OpenItem, Billing) @iconWeight(5)
+@ns("invoicing") @requiresAll(OpenItem, Billing) @iconWeight(5) @noClone
 export class NextReminder {
   @indexed remindOn!: LocalDate;
   nextStage!: Int;
@@ -139,14 +139,14 @@ export class NextReminder {
 }
 
 /** Work mark: a letter for this open item has not gone out yet. */
-@ns("invoicing") @requires(OpenItem) @iconWeight(5)
+@ns("invoicing") @requires(OpenItem) @iconWeight(5) @noClone
 export class Dispatching {
   @indexed dispatchingSince!: LocalDate;
 }
 
 /** Work mark: the open item was settled or is open again; the schedule `settle` brings its
  *  dunning in line. */
-@ns("invoicing") @requires(OpenItem) @iconWeight(5)
+@ns("invoicing") @requires(OpenItem) @iconWeight(5) @noClone
 export class Settle {
   @indexed settledOn!: LocalDate;
   /** The day the schedule could not read the item. */
@@ -154,20 +154,20 @@ export class Settle {
 }
 
 /** The last reminder brought nothing: somebody has to decide how to go on. */
-@ns("invoicing") @requiresAll(OpenItem, Billing) @defaultView({ icon: "decision.svg", views: ["invoicing:decisions"] }) @iconWeight(15)
+@ns("invoicing") @requiresAll(OpenItem, Billing) @defaultView({ icon: "decision.svg", views: ["invoicing:decisions"] }) @iconWeight(15) @noClone
 export class DecisionDue {
   @indexed decisionSince!: LocalDate;
 }
 
 /** The claim is pursued outside this module; dunning rests. */
-@ns("invoicing") @requires(OpenItem) @iconWeight(5)
+@ns("invoicing") @requires(OpenItem) @iconWeight(5) @noClone
 export class Outside {
   @indexed outsideSince!: LocalDate;
   outsideNote?: string;
 }
 
 /** No reminders until a day: for one open item, or for everything of a person or company. */
-@ns("invoicing") @requires(OpenItem, Person, Company) @defaultView({ icon: "block.svg" }) @iconWeight(12)
+@ns("invoicing") @requires(OpenItem, Person, Company) @defaultView({ icon: "block.svg" }) @iconWeight(12) @noClone
 export class DunningBlock {
   blockReason!: string;
   /** The last day of the block. */
@@ -175,7 +175,7 @@ export class DunningBlock {
 }
 
 /** How a debtor is invoiced. */
-@ns("invoicing") @requires(Debtor) @iconWeight(5)
+@ns("invoicing") @requires(Debtor) @iconWeight(5) @noClone
 export class Customer {
   /** The way letters go; the one of the group if empty. */
   way?: Enum<"mail" | "letter">;
@@ -185,7 +185,7 @@ export class Customer {
 }
 
 /** One reminder for one open item. Written only by the module. */
-@ns("invoicing") @defaultView({ icon: "reminder.svg", views: ["invoicing:reminders"] }) @iconWeight(60)
+@ns("invoicing") @defaultView({ icon: "reminder.svg", views: ["invoicing:reminders"] }) @iconWeight(60) @notClonable
 export class Reminder {
   @unique @identifying @indexed @searchable number!: string;
   @indexed stage!: Int;
@@ -204,7 +204,7 @@ export class Reminder {
 }
 
 /** An agreement to pay an open item in instalments. The item stays one claim in `accounting`. */
-@ns("invoicing") @defaultView({ icon: "plan.svg", views: ["invoicing:plans"] }) @iconWeight(55)
+@ns("invoicing") @defaultView({ icon: "plan.svg", views: ["invoicing:plans"] }) @iconWeight(55) @notClonable
 export class InstalmentPlan {
   @indexed agreedOn!: LocalDate;
   /** What was open when the plan was agreed; the instalments add up to it. */
@@ -215,7 +215,7 @@ export class InstalmentPlan {
 }
 
 /** One instalment: a day and an amount. */
-@ns("invoicing") @defaultView({ icon: "plan.svg" }) @iconWeight(50)
+@ns("invoicing") @defaultView({ icon: "plan.svg" }) @iconWeight(50) @notClonable
 export class Instalment {
   @partOf plan!: Ref<InstalmentPlan, "instalments">;
   @indexed due!: LocalDate;
@@ -248,7 +248,7 @@ export class Stage {
 }
 
 /** The last number given in a series and year. Written only by the module. Kept as long as the module is active. */
-@ns("invoicing") @iconWeight(5)
+@ns("invoicing") @iconWeight(5) @notClonable
 export class Counter {
   @unique @identifying @indexed series!: string;
   last!: Int;

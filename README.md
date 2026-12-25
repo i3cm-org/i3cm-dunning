@@ -34,7 +34,7 @@ the last three days that all payments are booked. Otherwise people would be remi
 | Issuing many prepared entries at once (`startRun`) | answers `invoicing.not_available` |
 | Reversing the fee of a reminder taken back | the reminder is marked `feeToReverse` |
 | Sets whose parts are taxed differently | a position per part, by hand |
-| Tasks for the clerk | the views `toSend` and `decisions` |
+| Tasks for the clerk | the views `unsent`, `toSend` and `decisions` |
 
 ## Setting up
 

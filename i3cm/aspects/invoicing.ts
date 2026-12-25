@@ -21,8 +21,18 @@ export const invoices = aspect("invoices", {
 });
 
 const reminderNode = {
-  attributes: { number: "number", stage: "stage", openAmount: "openAmount", fee: "fee", createdOn: "createdOn", sentOn: "sentOn", withdrawnBecause: "withdrawnBecause" },
+  attributes: { number: "number", stage: "stage", openAmount: "openAmount", fee: "fee", createdOn: "createdOn", sentOn: "sentOn", withdrawnBecause: "withdrawnBecause", item: "item._id" },
 };
+
+/** What a claim shows in every view of work marks. */
+const claim = { number: "billedInvoice.number", buyer: "billedInvoice.buyerText", externalNumber: "externalNumber", dueDate: "dueDate", openAmount: "openAmount" };
+
+/** Invoices that have to go out. */
+export const unsent = aspect("unsent", {
+  entry: { type: "invoicing:Billing", groupBy: ["dueDate.toString().substring(0, 7)"], where: "@unsent", groupTabs: [{ claims: { columns: claim } }] },
+  icons: { "invoicing:Billing": "billing.svg" },
+  nodes: { "invoicing:Billing": { attributes: claim } },
+});
 
 /** Reminders that have to go out. */
 export const toSend = aspect("toSend", {
@@ -40,16 +50,16 @@ export const reminders = aspect("reminders", {
 
 /** What the schedule reminds next, by day. */
 export const upcoming = aspect("upcoming", {
-  entry: { type: "invoicing:NextReminder", groupBy: ["remindOn"] },
+  entry: { type: "invoicing:NextReminder", groupBy: ["remindOn"], groupTabs: [{ claims: { columns: { ...claim, nextStage: "nextStage", heldBecause: "heldBecause" } } }] },
   icons: { "invoicing:NextReminder": "reminder.svg" },
-  nodes: { "invoicing:NextReminder": { attributes: { remindOn: "remindOn", nextStage: "nextStage", heldBecause: "heldBecause" } } },
+  nodes: { "invoicing:NextReminder": { attributes: { ...claim, remindOn: "remindOn", nextStage: "nextStage", heldBecause: "heldBecause" } } },
 });
 
 /** Claims where somebody has to decide. */
 export const decisions = aspect("decisions", {
   entry: { type: "invoicing:DecisionDue" },
   icons: { "invoicing:DecisionDue": "decision.svg" },
-  nodes: { "invoicing:DecisionDue": { attributes: { decisionSince: "decisionSince" } } },
+  nodes: { "invoicing:DecisionDue": { attributes: { ...claim, decisionSince: "decisionSince" } } },
 });
 
 /** Instalment plans still running. */
@@ -57,7 +67,7 @@ export const plans = aspect("plans", {
   entry: { type: "invoicing:InstalmentPlan", where: "@running" },
   icons: { "invoicing:InstalmentPlan": "plan.svg", "invoicing:Instalment": "plan.svg" },
   nodes: { "invoicing:InstalmentPlan": {
-    attributes: { agreedOn: "agreedOn", agreedAmount: "agreedAmount" },
+    attributes: { agreedOn: "agreedOn", agreedAmount: "agreedAmount", item: "planItem._id" },
     tabs: { instalments: { path: "instalments", columns: { due: "due", amount: "amount" } } },
   } },
 });

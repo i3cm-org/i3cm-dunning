@@ -1,4 +1,4 @@
-import { ns, defaultView, partOf, indexed, searchable, unique, requires, iconWeight, Ref, Enum, LocalDate, Money, Int, Decimal, Text } from "@i3cm/lib";
+import { ns, defaultView, partOf, indexed, searchable, unique, requires, requiresAll, iconWeight, Ref, Enum, LocalDate, Money, Int, Decimal, Text } from "@i3cm/lib";
 import { Carrier, Company, ModuleConfig, Person } from "@i3cm/base";
 import { Account, Debtor, JournalEntry, OpenItem } from "@i3cm/accounting";
 
@@ -79,7 +79,7 @@ export class Billing {
 
 /** Work mark: the next step of dunning for an open item. A stage beyond the last one of the
  *  customer group stands for the decision how to go on. */
-@ns("invoicing") @requires(OpenItem) @iconWeight(5)
+@ns("invoicing") @requiresAll(OpenItem, Billing) @iconWeight(5)
 export class NextReminder {
   @indexed remindOn!: LocalDate;
   nextStage!: Int;
@@ -105,7 +105,7 @@ export class Settle {
 }
 
 /** The last reminder brought nothing: somebody has to decide how to go on. */
-@ns("invoicing") @requires(OpenItem) @defaultView({ icon: "decision.svg", views: ["invoicing:decisions"] }) @iconWeight(15)
+@ns("invoicing") @requiresAll(OpenItem, Billing) @defaultView({ icon: "decision.svg", views: ["invoicing:decisions"] }) @iconWeight(15)
 export class DecisionDue {
   @indexed decisionSince!: LocalDate;
 }

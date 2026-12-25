@@ -102,7 +102,7 @@ fn read(
     }
     let customer = first_end(&view, "debtor");
     let buyer = buyer(sys, customer.as_deref())?;
-    let mut missing = buyer.missing;
+    let mut missing = buyer.missing.clone();
     let subject = text(entry, "text");
     if subject.is_none() {
         missing.push("text");
@@ -120,6 +120,7 @@ fn read(
     let mut lines = vec![];
     let mut positions: Vec<(i64, Map<String, Value>, String)> = vec![];
     let mut untaxed = vec![];
+    let mut vats: BTreeMap<String, (Option<String>, i128)> = BTreeMap::new();
     // credit lines that are no revenue, per account: they have to be the VAT
     let mut others: BTreeMap<String, i128> = BTreeMap::new();
     for l in end_of(host, &view, id, "lines")? {
@@ -163,10 +164,23 @@ fn read(
             if own.is_none() {
                 untaxed.push((l.clone(), v["_version"].clone(), account.clone()));
             }
-            for k in ["taxCategory", "taxRate"] {
+            for k in ["taxCategory", "taxRate", "exemptionReason"] {
                 if let Some(v) = p.get(k).filter(|v| !v.is_null()) {
                     position.insert(k.into(), v.clone());
                 }
+            }
+            // the invoice knows the VAT of a position by its account
+            let (category, rate) = match own {
+                Some(c) => (Some(c), rate),
+                None => (
+                    ledger.and_then(|a| text(a, "vatCategory")),
+                    ledger.and_then(|a| a.get("vatRate")),
+                ),
+            };
+            let rate = rate.and_then(|r| parse_value(r).ok()).unwrap_or(0);
+            let vat = (category.map(String::from), rate);
+            if *vats.entry(account.clone()).or_insert_with(|| vat.clone()) != vat {
+                return no("booking");
             }
             lines.push((amount, account.clone()));
             positions.push((lines.len() as i64, position, account));
@@ -179,6 +193,7 @@ fn read(
         Ok(s) if claims == 1 && !lines.is_empty() => s,
         _ => return no("booking"),
     };
+    missing.extend(buyer.lacks(&found));
     // rates may share an account: what is expected there, and by how much it may differ
     let mut expected: BTreeMap<String, (i128, i128)> = BTreeMap::new();
     for (rate, tax) in &found.taxes {

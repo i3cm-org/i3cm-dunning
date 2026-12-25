@@ -14,6 +14,7 @@ pub mod dates;
 pub mod dunning;
 pub mod entry;
 pub mod issue;
+pub mod letters;
 pub mod money;
 pub mod plan;
 pub mod run;
@@ -69,6 +70,8 @@ pub trait Host {
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String>;
     /// Run an operation of another module (`ns:op`) in the same order, as the same identity.
     fn call(&self, op: &str, params: &Value) -> Result<Value, String>;
+    /// Store bytes and answer a ticket for them, for a `content` operation of the same order.
+    fn upload(&self, data: &[u8]) -> Result<String, String>;
     /// The modules of the instance: `[{"name", "active", …}]`, `active` for this tenant.
     fn modules(&self) -> Result<Value, String>;
     /// The rooms of this module in the tenant as `{name: id}`.

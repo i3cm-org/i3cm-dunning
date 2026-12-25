@@ -60,7 +60,7 @@ written with the caller's rights: besides `issuer` they need a desk of `accounti
 
 `why` lists reasons. `notWaiting`: the entry is finalized or not marked. `notAllowed`, `unreadable`: rights are
 missing. `exemptionReason`: a line without VAT that
-says its category needs the reason too. `booking`: not exactly one debit line on an account with open items, no revenue, or amounts
+says its category needs the reason too. `booking`: two lines on one revenue account with different VAT (use an account for each), not exactly one debit line on an account with open items, no revenue, or amounts
 that do not fit. `servicePeriod`: it ends before it starts. Everything else names what is missing: `text`, `serviceStart` (`serviceEnd` will do), or
 fields of `customer` and `issuer` as `issue` does. A skipped entry goes on waiting.
 
@@ -137,8 +137,39 @@ round. It does not know which rate is the reduced one: choose the account accord
 Issuing writes the VAT of the revenue account at the line of the entry (`taxCategory`, `taxRate`,
 `exemptionReason`), so that a later change of the account leaves the invoice alone.
 
-`accounting:invoiceData` (as of 0.7.0) works VAT out from the net and refuses invoices with end prices
-where that differs by a cent. Booking them works.
+## Letters
+
+Every issued invoice, every cancellation and every reminder gets one document (`dms:Document` with
+`invoicing:Paper`) in the room `invoicing`. The schedule `letters` asks the module `tpl` for it within a
+minute or so, up to 6 per run; a drone of `tpl` makes the PDF. Issuing does not wait for it, so a broken
+template keeps nobody from issuing.
+
+The same schedule brings three templates in German to the room `tpl` and finds them by their purpose. One that
+exists is never touched, so authors may publish editions of their own; one that was deleted comes back, so
+retire a template to stop its letters.
+
+| Purpose | For |
+|---|---|
+| `invoicing:invoice` | invoice, with an embedded electronic invoice (Factur-X, EN 16931) |
+| `invoicing:cancellation` | cancellation, the same as a credit note (type 381) that names the invoice |
+| `invoicing:reminder.1` | reminder; `invoicing:reminder.2` and so on for later stages, else the stage before counts |
+
+The data hold `positions` as agreed with the customer, end prices included, and `lines` with the same in net
+prices, as the electronic invoice wants them. The VAT is the one booked. Issuer,
+bank account and payment terms are those of the day the letter is made; the customer's address in the window is
+that of the invoice. `intro` and `closing` are printed as plain text.
+
+A letter that cannot be written, or has no template in force, is put off: `invoicing:LetterHeld` says why, and
+it is tried again the next day (filter `lettersHeld`). A clerk may delete the object to have it tried at once. Invoices issued
+before this version get their documents too. A reminder that went out or was withdrawn before gets none.
+
+If the drone fails, the document carries the failure of `tpl`; `tpl:steward`, assigned at the room `invoicing`,
+sees it. `tpl:retry` uses the same data again. After a discard the empty document stays with its `Paper` and
+no other is made; delete that document and the module asks for a new one.
+
+An electronic invoice needs more than a printed one, so issuing asks for it (`missing`): an identifier of the
+issuer (`sellerId`, `registration` or a VAT ID), the reason at accounts without VAT (`exemptionReason`), the VAT
+IDs of both sides for reverse charge and the issuer's for exports.
 
 ## When a claim is reminded
 

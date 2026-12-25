@@ -1,7 +1,7 @@
 //! Issuing an invoice: number, booking and freezing in one order.
 
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::articles;
 use crate::money::{format_decimal, money, parse_value, times, vat, vat_within};
@@ -75,6 +75,10 @@ pub struct Sums {
     pub tax: i128,
     /// Per revenue account its VAT today, for the lines of the entry: the account may change later.
     pub vat: BTreeMap<String, Map<String, Value>>,
+    /// The VAT categories in use.
+    pub categories: BTreeSet<String>,
+    /// Is revenue without VAT among it that does not say why?
+    pub unexplained: bool,
 }
 
 fn bad_line(position: i64, reason: &str) -> String {
@@ -142,6 +146,13 @@ pub fn sums(host: &dyn Host, lines: &[(i64, Map<String, Value>, String)]) -> Res
                 vat.insert("exemptionReason".into(), json!(why));
             }
         }
+        let why = match own {
+            Some(c) => text(l, "exemptionReason")
+                .or(text(a, "exemptionReason").filter(|_| text(a, "vatCategory") == Some(c))),
+            None => text(a, "exemptionReason"),
+        };
+        out.unexplained |= !["S", "Z"].contains(&category) && why.is_none();
+        out.categories.insert(category.into());
         let category = category.to_string();
         let gross = l.get("priceIncludesTax") == Some(&json!(true));
         let group = groups.entry((category, rate, gross)).or_default();
@@ -236,6 +247,30 @@ pub struct Buyer {
     pub address: String,
     pub group: Group,
     pub missing: Vec<&'static str>,
+    /// Has the issuer a VAT ID, has it another identifier, has the customer a VAT ID?
+    ids: [bool; 3],
+}
+
+impl Buyer {
+    /// What an electronic invoice (EN 16931) needs besides, depending on the VAT of its revenue.
+    pub fn lacks(&self, sums: &Sums) -> Vec<&'static str> {
+        let [vat_id, other_id, customer_vat_id] = self.ids;
+        let has = |c: &str| sums.categories.contains(c);
+        let mut out = vec![];
+        if !other_id && (has("O") || !vat_id) {
+            out.push("issuer.sellerId");
+        }
+        if has("G") && !vat_id {
+            out.push("issuer.vatId");
+        }
+        if has("AE") && !customer_vat_id {
+            out.push("customer.vatId");
+        }
+        if sums.unexplained {
+            out.push("exemptionReason");
+        }
+        out
+    }
 }
 
 /// Reads the issuer and the customer as the module's account.
@@ -302,6 +337,13 @@ pub fn buyer(sys: &dyn Host, customer: Option<&str>) -> Result<Buyer, String> {
         address: address.join("\n"),
         group,
         missing,
+        ids: [
+            text(iss, "vatId").is_some(),
+            text(iss, "registration")
+                .or(text(iss, "sellerId"))
+                .is_some(),
+            text(deb, "vatId").is_some(),
+        ],
     })
 }
 
@@ -347,8 +389,8 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
 
     let customer = first_end(&view, "customer");
     let buyer = buyer(sys, customer.as_deref())?;
-    let mut missing = buyer.missing;
-    let group = buyer.group;
+    let mut missing = buyer.missing.clone();
+    let group = buyer.group.clone();
 
     let (start, end) = (text(inv, "serviceStart"), text(inv, "serviceEnd"));
     let service = match (start, end) {
@@ -397,6 +439,9 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     } else {
         Sums::default()
     };
+    if missing.is_empty() {
+        missing.extend(buyer.lacks(&sums));
+    }
     let mut taxes = vec![];
     for (rate, tax) in &sums.taxes {
         match tax_account(sys, *rate)? {

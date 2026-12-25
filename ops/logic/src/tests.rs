@@ -31,6 +31,21 @@ const REFS: &[(&str, &str, &str)] = &[
         "billedInvoice",
         "billings",
     ),
+    ("invoicing:Paper.paperInvoice", "paperInvoice", "papers"),
+    ("invoicing:Paper.paperReminder", "paperReminder", "papers"),
+    (
+        "invoicing:LetterHeld.heldInvoice",
+        "heldInvoice",
+        "letterHolds",
+    ),
+    (
+        "invoicing:LetterHeld.heldReminder",
+        "heldReminder",
+        "letterHolds",
+    ),
+    ("tpl:Edition.template", "template", "editions"),
+    ("tpl:Template.current", "current", "currentOf"),
+    ("base:Room.parent", "parent", "rooms"),
     ("invoicing:Reminder.item", "item", "reminders"),
     ("invoicing:Reminder.feeEntry", "feeEntry", "reminderFee"),
     (
@@ -106,7 +121,7 @@ impl World {
         w.put(
             "rev0",
             ACCOUNT,
-            json!({ "number": "8100", "kind": "revenue", "vatCategory": "E" }),
+            json!({ "number": "8100", "kind": "revenue", "vatCategory": "E", "exemptionReason": "club" }),
         );
         w.put(
             "vat19",
@@ -123,7 +138,7 @@ impl World {
             YEAR,
             json!({ "status": "open", "startDate": "2027-01-01", "endDate": "2027-12-31" }),
         );
-        w.put("iss", ISSUER, json!({ "name": "TSV", "street": "Weg 1", "postcode": "10115", "city": "Berlin", "taxNumber": "27/1" }));
+        w.put("iss", ISSUER, json!({ "name": "TSV", "street": "Weg 1", "postcode": "10115", "city": "Berlin", "country": "DE", "taxNumber": "27/1", "registration": "VR 1" }));
         w.put(
             "erika",
             PERSON,
@@ -132,6 +147,17 @@ impl World {
         w.attach("erika", DEBTOR, json!({ "street": "Allee 2", "postcode": "10117", "city": "Berlin", "country": "DE", "email": "e@example.org" }));
         w.put("tax19", TAX_ACCOUNT, json!({ "rate": "19" }));
         w.link("invoicing:TaxAccount.taxBookedOn", "tax19", "vat19");
+        for (id, name) in [
+            ("root", "root"),
+            ("room-inv", "invoicing"),
+            ("room-tpl", "tpl"),
+            ("other", "tpl"),
+        ] {
+            w.put(id, "base:Room", json!({ "name": name }));
+        }
+        w.link("base:Room.parent", "room-inv", "root");
+        w.link("base:Room.parent", "room-tpl", "root");
+        w.link("base:Room.parent", "other", "room-inv");
         setup::setup(&As(&w, true), &json!({ "on": "activate" })).unwrap();
         let cfg = w.only(CONFIG);
         w.link("invoicing:Config.receivables", &cfg, "recv");
@@ -386,6 +412,7 @@ impl Host for As<'_> {
                         Some(like) => {
                             assert!(op["room"].is_null() && w.objects.borrow().contains_key(like))
                         }
+                        None if t.starts_with("tpl:") => assert_eq!(op["room"], "room-tpl"),
                         None => assert_eq!(op["room"], "room-inv", "{op}"),
                     }
                     let name = op["ref"].as_str().unwrap();
@@ -462,6 +489,7 @@ impl Host for As<'_> {
                         }
                     }
                 }
+                "content" => assert!(op["ticket"].as_str().unwrap().contains("i3cm.typ")),
                 "freeze" => {
                     w.objects.borrow_mut().get_mut(&real("id")).unwrap()["frozen"] = json!(true)
                 }
@@ -514,6 +542,23 @@ impl Host for As<'_> {
             }
             match f["where"].as_str() {
                 None => true,
+                Some(s) if s.starts_with("purpose.startsWith(") => true,
+                Some("name = 'tpl'") => p["name"] == "tpl",
+                Some(s) if s.starts_with("purpose = '") => p["purpose"] == s[11..s.len() - 1],
+                Some("heldOn < today()") => p["heldOn"].as_str().unwrap() < today.as_str(),
+                Some("@invoicing:invoiceUnwritten") => {
+                    p["status"] == "issued"
+                        && first_end(&v, "papers")
+                            .or(first_end(&v, "letterHolds"))
+                            .is_none()
+                }
+                Some("@invoicing:reminderUnwritten") => {
+                    text(p, "sentOn").is_none()
+                        && text(p, "withdrawnBecause").is_none()
+                        && first_end(&v, "papers")
+                            .or(first_end(&v, "letterHolds"))
+                            .is_none()
+                }
                 Some("checkedOn.empty() or checkedOn < today()") => p
                     .get("checkedOn")
                     .and_then(Value::as_str)
@@ -557,12 +602,34 @@ impl Host for As<'_> {
     fn call(&self, op: &str, p: &Value) -> Result<Value, String> {
         assert_eq!(
             self.1,
-            op.starts_with("accounting:"),
+            op.starts_with("accounting:") || op.starts_with("tpl:"),
             "{op} as the wrong one"
         );
         match op {
             "accounting:paymentsBooked" => Ok(json!({ "through": *self.0.through.borrow() })),
             "accounting:reverse" => self.0.reverse(p),
+            "tpl:check" => {
+                assert!(self.get(p["edition"].as_str().unwrap()).is_ok());
+                Ok(json!({ "findings": [{ "level": "info", "id": "tpl.placeholders_unchecked" }] }))
+            }
+            "tpl:publish" => {
+                let series = p["template"].as_str().unwrap();
+                let edition = first_end(&self.0.view(series), "editions").unwrap();
+                self.0.link("tpl:Template.current", series, &edition);
+                Ok(json!({ "edition": edition, "number": 1 }))
+            }
+            "tpl:request" => {
+                let id = format!("doc{}", self.0.counter.get());
+                self.0.counter.set(self.0.counter.get() + 1);
+                let mut values = p["mark"]["values"].clone();
+                values["data"] = p["data"].clone();
+                values["template"] = p["template"].clone();
+                self.0.put(&id, letters::PAPER, values);
+                for (reference, to) in p["mark"]["links"].as_object().unwrap() {
+                    self.0.link(reference, &id, to.as_str().unwrap());
+                }
+                Ok(json!({ "document": id, "state": "open" }))
+            }
             "stock:cancelHandOver" => {
                 self.0.calls.borrow_mut().push(p.clone());
                 Ok(json!({ "cancelled": 1 }))
@@ -600,6 +667,9 @@ impl Host for As<'_> {
             }
             other => panic!("call {other}"),
         }
+    }
+    fn upload(&self, data: &[u8]) -> Result<String, String> {
+        Ok(String::from_utf8(data.to_vec()).unwrap())
     }
     fn modules(&self) -> Result<Value, String> {
         // installed on the instance all the time, active in the tenant or not
@@ -2125,4 +2195,303 @@ fn nobody_is_reminded_before_the_payments_of_the_due_day_are_booked() {
     }
     let item = w.sent();
     assert_eq!(w.next(&item), ("2027-01-26".into(), 1)); // due on 24 January
+}
+
+/// Runs the schedule until nothing is left; answers what was asked for and put off.
+fn write_letters(w: &World) -> (u64, u64) {
+    let (mut requested, mut held) = (0, 0);
+    loop {
+        let out = w.scheduled(letters::letters);
+        if out["templates"].is_number() {
+            continue;
+        }
+        let n = |k: &str| out[k].as_u64().unwrap();
+        if n("requested") + n("held") == 0 {
+            return (requested, held);
+        }
+        requested += n("requested");
+        held += n("held");
+    }
+}
+
+/// The document of a letter: its kind, template and data.
+fn paper(w: &World, of: &str) -> Value {
+    let id = first_end(&w.view(of), "papers").unwrap_or_else(|| panic!("no document of {of}"));
+    part(&w.view(&id), letters::PAPER).cloned().unwrap().into()
+}
+
+fn number(v: &Value) -> i128 {
+    money::parse_value(v).unwrap()
+}
+
+/// Lines and VAT add up to the total, as the engine of `tpl` works it out, and the VAT of a rate lies at
+/// most a cent from what it computes.
+fn adds_up(w: &World, invoice: &str) -> Value {
+    let data = paper(w, invoice)["data"].clone();
+    let mut bases: BTreeMap<String, i128> = BTreeMap::new();
+    for l in data["lines"].as_array().unwrap() {
+        assert!(number(&l["unitPrice"]) >= 0, "{l}");
+        *bases
+            .entry(format!("{} {}", l["vatCategory"], l["vatRate"]))
+            .or_default() += money::times(number(&l["quantity"]), number(&l["unitPrice"])).unwrap();
+    }
+    let taxes = data["totals"]["taxes"].as_array().unwrap();
+    assert_eq!(taxes.len(), bases.len());
+    let mut total = 0;
+    for t in taxes {
+        let base = bases[&format!("{} {}", t["category"], t["rate"])];
+        let tax = number(&t["amount"]);
+        assert!(
+            (tax - money::vat(base, number(&t["rate"])).unwrap()).abs() <= money::CENT,
+            "{t} of {base}"
+        );
+        total += base + tax;
+    }
+    assert_eq!(
+        money::parse_money(&w.attr(invoice, INVOICE, "total"))
+            .unwrap()
+            .0,
+        total
+    );
+    data
+}
+
+#[test]
+fn templates_are_brought_once() {
+    let w = World::new();
+    assert_eq!(w.scheduled(letters::letters)["templates"], 3, "made");
+    assert_eq!(w.scheduled(letters::letters)["templates"], 3, "published");
+    assert_eq!(w.scheduled(letters::letters)["requested"], 0);
+    assert_eq!(w.all(letters::TEMPLATE).len(), 3);
+}
+
+#[test]
+fn each_letter_gets_one_document() {
+    let w = World::new();
+    let d = w.draft(&[("2", "50", "rev19")]);
+    assert_eq!(write_letters(&w), (0, 0), "a draft");
+    w.run(issue::issue, json!({ "id": d }));
+    assert_eq!(write_letters(&w), (1, 0));
+    assert_eq!(write_letters(&w), (0, 0));
+    assert_eq!(paper(&w, &d)["letterKind"], "invoice");
+    let data = adds_up(&w, &d);
+    assert_eq!(data["seller"]["taxNumber"], "27/1");
+    assert_eq!(data["buyer"]["name"], "Erika Muster");
+    assert_eq!(data["buyerText"], "Erika Muster\nAllee 2\n10117 Berlin");
+    assert_eq!(data["invoice"]["type"], "380");
+    assert_eq!(data["invoice"]["number"], w.attr(&d, INVOICE, "number"));
+
+    // the cancellation says the same amounts as a credit note
+    w.run(cancel::cancel, json!({ "id": d, "reason": "wrong" }));
+    assert_eq!(write_letters(&w), (1, 0));
+    let c = first_end(&w.view(&d), "reversedBy").unwrap();
+    let p = paper(&w, &c);
+    assert_eq!(p["letterKind"], "cancellation");
+    assert_eq!(p["data"]["invoice"]["type"], "381");
+    assert_eq!(
+        p["data"]["cancels"]["number"],
+        w.attr(&d, INVOICE, "number")
+    );
+    assert_eq!(p["data"]["lines"], data["lines"]);
+}
+
+#[test]
+fn the_electronic_invoice_says_what_was_booked() {
+    let w = World::new();
+    // 7 % on the same VAT account as 19 %
+    w.put(
+        "rev7",
+        ACCOUNT,
+        json!({ "number": "8300", "kind": "revenue", "vatCategory": "S", "vatRate": "7.00" }),
+    );
+    w.put("tax7", TAX_ACCOUNT, json!({ "rate": "7" }));
+    w.link("invoicing:TaxAccount.taxBookedOn", "tax7", "vat19");
+    let mut all = vec![];
+    for (lines, ends) in [
+        (
+            vec![
+                ("1", "10", "rev19"),
+                ("1", "5", "rev19"),
+                ("1", "-1", "rev19"),
+            ],
+            3,
+        ),
+        (
+            vec![
+                ("1", "9.99", "rev19"),
+                ("3", "1.99", "rev7"),
+                ("1", "20", "rev0"),
+            ],
+            2,
+        ),
+        (
+            vec![
+                ("1", "15", "rev19"),
+                ("2.5", "33.335", "rev19"),
+                ("7", "0.333", "rev7"),
+            ],
+            1,
+        ),
+        (vec![("1", "0.03", "rev19"), ("1", "1", "rev0")], 1),
+    ] {
+        let d = w.draft(&lines);
+        for i in 0..ends {
+            w.set(
+                &format!("{d}l{i}"),
+                LINE,
+                json!({ "priceIncludesTax": true }),
+            );
+        }
+        w.run(issue::issue, json!({ "id": d }));
+        all.push(d);
+    }
+    assert_eq!(
+        write_letters(&w),
+        (4, 0),
+        "{:?}",
+        w.all(letters::HELD)
+            .iter()
+            .map(|h| w.view(h))
+            .collect::<Vec<_>>()
+    );
+    for d in &all {
+        adds_up(&w, d);
+    }
+    let data = adds_up(&w, &all[0]);
+    assert_eq!(number(&data["positions"][0]["total"]), number(&json!("10")));
+    assert_eq!(
+        adds_up(&w, &all[1])["invoice"]["exemptionReasons"]["E"],
+        "club"
+    );
+}
+
+#[test]
+fn issuing_asks_for_what_the_electronic_invoice_needs() {
+    let w = World::new();
+    w.set("iss", ISSUER, json!({ "registration": null }));
+    w.set("rev0", ACCOUNT, json!({ "exemptionReason": null }));
+    let d = w.draft(&[("1", "10", "rev0")]);
+    let e = w.fails(issue::issue, json!({ "id": d }));
+    assert_eq!(
+        e["params"]["missing"],
+        json!(["exemptionReason", "issuer.sellerId"])
+    );
+    w.set("iss", ISSUER, json!({ "sellerId": "4711" }));
+    w.set(
+        "rev0",
+        ACCOUNT,
+        json!({ "exemptionReason": "x", "vatCategory": "AE" }),
+    );
+    let e = w.fails(issue::issue, json!({ "id": d }));
+    assert_eq!(e["params"]["missing"], json!(["customer.vatId"]));
+}
+
+#[test]
+fn a_letter_that_cannot_be_written_waits_and_holds_up_none() {
+    let w = World::new();
+    let item = w.sent();
+    w.morning("2027-02-07");
+    let r = w.last_reminder(&item);
+    // more than one run takes, all of them wrong
+    let mut wrong = vec![first_end(&w.view(&item), "billedInvoice").unwrap()];
+    for _ in 0..12 {
+        let d = w.draft(&[("1", "10", "rev0")]);
+        w.run(issue::issue, json!({ "id": d }));
+        wrong.push(d);
+    }
+    for d in &wrong {
+        w.set(d, INVOICE, json!({ "total": eur("7.00") }));
+    }
+    let good = w.draft(&[("1", "10", "rev0")]);
+    w.run(issue::issue, json!({ "id": good }));
+    assert_eq!(write_letters(&w), (2, 13));
+    paper(&w, &good);
+    assert_eq!(paper(&w, &r)["data"]["reminder"]["hasFee"], false);
+    let hold = w.all(letters::HELD)[0].clone();
+    assert!(
+        w.attr(&hold, letters::HELD, "heldReason")
+            .as_str()
+            .unwrap()
+            .contains("add up")
+    );
+    // the next day once more
+    for d in &wrong[1..] {
+        w.set(d, INVOICE, json!({ "total": eur("10.00") }));
+    }
+    w.on("2027-02-08");
+    assert_eq!(write_letters(&w), (12, 1));
+    assert_eq!(w.all(letters::HELD).len(), 1);
+}
+
+#[test]
+fn a_reminder_claims_open_fees_of_earlier_ones() {
+    let w = World::new();
+    for s in w.all(STAGE) {
+        w.set(&s, STAGE, json!({ "fee": eur("2.50") }));
+    }
+    let item = w.sent();
+    w.morning("2027-02-07");
+    let first = w.last_reminder(&item);
+    w.run(billing::mark_sent, json!({ "id": first }));
+    w.morning("2027-02-21");
+    let second = w.last_reminder(&item);
+    assert_ne!(first, second);
+    write_letters(&w);
+    let r = paper(&w, &second)["data"]["reminder"].clone();
+    assert_eq!(number(&r["earlierFees"]), number(&json!("2.5")));
+    assert_eq!(number(&r["total"]), number(&json!("105")));
+}
+
+#[test]
+fn a_retired_template_puts_its_letters_off() {
+    let w = World::new();
+    write_letters(&w);
+    for t in w.all(letters::TEMPLATE) {
+        w.attach(&t, "tpl:Retired", json!({}));
+    }
+    let d = w.draft(&[("1", "10", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    assert_eq!(write_letters(&w), (0, 1));
+}
+
+#[test]
+fn a_debt_of_ours_is_not_taken_over() {
+    let w = World::new();
+    w.put("owed", OPEN_ITEM, json!({ "dueDate": "2027-01-01", "amount": eur("10.00"), "openAmount": eur("10.00"), "status": "open", "direction": "payable" }));
+    let p = json!({ "id": "owed", "sentOn": "2027-01-02", "number": "A-1" });
+    assert_eq!(
+        w.fails(billing::take_over, p.clone())["error_id"],
+        "invoicing.wrong_state"
+    );
+    w.set("owed", OPEN_ITEM, json!({ "direction": "receivable" }));
+    w.run(billing::take_over, p);
+}
+
+#[test]
+fn an_older_invoice_without_what_the_form_needs_is_put_off() {
+    let w = World::new();
+    let d = w.draft(&[("1", "10", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    w.set("iss", ISSUER, json!({ "registration": null }));
+    assert_eq!(write_letters(&w), (0, 1));
+    let h = w.only(letters::HELD);
+    let why = w.attr(&h, letters::HELD, "heldReason");
+    assert!(why.as_str().unwrap().contains("identifier"), "{why}");
+}
+
+#[test]
+fn lines_on_one_account_have_one_vat() {
+    let w = World::new();
+    // the same VAT, said once at the line and once by the account
+    w.waiting("same", "10.00", &[("4.00", "rev0"), ("6.00", "rev0")]);
+    w.set(
+        "same_1",
+        ENTRY_LINE,
+        json!({ "taxCategory": "E", "exemptionReason": "club" }),
+    );
+    w.waiting("two", "10.00", &[("4.00", "rev0"), ("6.00", "rev0")]);
+    w.set("two_1", ENTRY_LINE, json!({ "taxCategory": "Z" }));
+    let out = w.run(run::issue_waiting, json!({ "ids": ["same", "two"] }));
+    assert_eq!(out["issued"][0]["id"], "same", "{out}");
+    assert_eq!(out["skipped"], json!([{ "id": "two", "why": ["booking"] }]));
 }

@@ -25,6 +25,9 @@ jobs:
       # packages of the required modules, pinned by SHA-256
       module-deps: |
         https://github.com/i3cm-org/i3cm-accounting/releases/download/v0.10.0/accounting-0.10.0.tar.gz 48933ab09abbbb57fe7d7b839f6d13f54afd3e0fa00f37b14ccc904df5ad5bc5
+        https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.2/tasks-0.8.0-alpha.2.tar.gz b8b578abcbd9aa1134cab1617df3bdf40904d55dcb7efeb850779e733907ccd4
+        https://github.com/i3cm-org/i3cm-dms/releases/download/v0.7.0-alpha.11/dms-0.7.0-alpha.11.tar.gz 26f9f39b6377d4a5fee2d0eef27e7d5e2656afa9cfa7bffd0405ae0a1b4f7c99
+        https://github.com/i3cm-org/i3cm-text/releases/download/v0.5.0-alpha.2/tpl-0.5.0-alpha.2.tar.gz a3aa07ec75dbc962ae3e2abff13eb67a3682b3b4bfd4feea2311bab439535a7b
       # the component crate only builds for wasm32-wasip2; the logic crate holds the tests
       test-command: cargo test --locked -p invoicing-logic
 

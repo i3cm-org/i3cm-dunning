@@ -2779,3 +2779,17 @@ fn a_note_is_closed_by_whoever_posted_the_letter() {
     w.run(billing::mark_sent, json!({ "id": mail_of(&w, &c) }));
     assert_eq!(mail_state(&w, &c).0, "posted");
 }
+
+#[test]
+fn a_task_at_a_letter_put_off_goes_with_it() {
+    let w = World::new();
+    let d = w.draft(&[("1", "10", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    w.set("iss", ISSUER, json!({ "registration": null }));
+    assert_eq!(write_letters(&w), (0, 1));
+    w.attach(&w.only(letters::HELD), "tasks:Task", json!({}));
+    w.set("iss", ISSUER, json!({ "registration": "VR 1" }));
+    w.on("2027-01-11");
+    assert_eq!(write_letters(&w), (1, 0));
+    assert!(w.all(letters::HELD).is_empty());
+}

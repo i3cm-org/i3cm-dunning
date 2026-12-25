@@ -487,7 +487,7 @@ impl Host for As<'_> {
     }
     fn may(&self, id: &str, art: &str) -> Result<bool, String> {
         Ok(match art {
-            "freeze" | "freeze@invoicing:Invoice" => self.0.issuer.get(),
+            "freeze" => self.0.issuer.get(),
             "write" => id != "elsewhere",
             "create@invoicing:PaymentsMark" => self.0.clerk.get(),
             other => panic!("may {other}"),
@@ -1984,11 +1984,13 @@ fn a_prepared_entry_that_does_not_fit_goes_on_waiting() {
         ])
     );
     assert_eq!(before, *w.objects.borrow());
+    w.set("erika", DEBTOR, json!({ "city": "Berlin" }));
+    w.waiting("good", "5.00", &[("5.00", "rev0")]);
     w.issuer.set(false);
-    assert_eq!(
-        w.fails(run::issue_waiting, json!({ "ids": ["tax"] }))["error_id"],
-        "invoicing.not_allowed"
-    );
+    // the stand-in keeps what was written before a refusal, the kernel does not
+    let e = run::issue_waiting(&As(&w, false), &json!({ "ids": ["good"] })).unwrap_err();
+    assert!(e.contains("invoicing.not_allowed"));
+    assert_eq!(w.attr("good", ENTRY, "status"), "draft");
     assert_eq!(
         w.fails(run::issue_waiting, json!({}))["error_id"],
         "invoicing.missing_parameter"

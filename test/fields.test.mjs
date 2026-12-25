@@ -88,6 +88,14 @@ test("one bad entry does not stop the others, any other error ends the run", asy
   assert.deepEqual(failed, ["e9"]);
   assert.deepEqual([...done].sort(), ids.filter((i) => i !== "e9").sort());
   await assert.rejects(run("e9", 500));
+  // somebody took the number at the same moment: the second try goes through
+  const got = [];
+  let clash = 2;
+  await issueAll(["a", "b"], async (some) => {
+    if (clash-- > 0) throw Object.assign(new Error("not unique"), { status: 409 });
+    return { issued: some.map((id) => ({ id, number: "R" })), skipped: [], left: [] };
+  }, { answer: (a) => got.push(...a.issued.map((x) => x.id)), failed: () => assert.fail("told as failed"), going: () => true });
+  assert.deepEqual(got, ["a", "b"]);
   let asked = 0;
   await issueAll(ids, async (some) => ({ issued: [], skipped: some.map((id) => ({ id, why: [] })), left: [] }), { answer: () => { asked += 1; }, failed: () => {}, going: () => asked < 1 });
   assert.equal(asked, 1);

@@ -54,9 +54,6 @@ pub fn issue_waiting(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = host.system()?;
     let sys = sys.as_ref();
     let room = module_room(sys)?;
-    if !host.may(&room, &format!("freeze@{INVOICE}"))? {
-        return Err(not_allowed("issue invoices"));
-    }
     let date = day(params, "date", &sys.today()?)?;
     let prefix = books(sys)?.invoice_prefix;
     let (mut issued, mut skipped, mut left) = (vec![], vec![], vec![]);
@@ -213,6 +210,10 @@ fn write(
     }
     ops.push(json!({ "op": "freeze", "id": name }));
     let done = sys.order(&Value::Array(ops))?;
+    // the right to issue can be asked only at an invoice; refused here, nothing of the order stays
+    if !host.may(done[&name].as_str().unwrap_or_default(), "freeze")? {
+        return Err(not_allowed("issue invoices"));
+    }
     host.order(
         &json!({ "ops": [{ "op": "update", "id": entry, "types": { ENTRY: {
         "documentNumber": number, "documentDate": date, "dueDate": w.due, "invoiceState": "issued",

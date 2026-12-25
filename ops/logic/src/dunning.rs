@@ -99,9 +99,8 @@ fn step(
         if !state.behind(today) {
             return hold(ops, "instalments");
         }
-        // a plan is only behind for sure when the payments of the days of grace are booked; those of
-        // the day `booked` itself may be missing
-        if booked < today {
+        // it is behind for sure if it was so on the day up to which the payments are booked
+        if !state.behind(booked) {
             return hold(ops, "paymentsNotBooked");
         }
         ops.extend(state.end_plan(today, "missed"));

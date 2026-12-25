@@ -59,7 +59,8 @@ written with the caller's rights: besides `issuer` they need a desk of `accounti
   each entry alone to find the one; the page `waiting` does that.
 
 `why` lists reasons. `notWaiting`: the entry is finalized or not marked. `notAllowed`, `unreadable`: rights are
-missing. `booking`: not exactly one debit line on an account with open items, no revenue, or amounts
+missing. `exemptionReason`: a line without VAT that
+says its category needs the reason too. `booking`: not exactly one debit line on an account with open items, no revenue, or amounts
 that do not fit. `servicePeriod`: it ends before it starts. Everything else names what is missing: `text`, `serviceStart` (`serviceEnd` will do), or
 fields of `customer` and `issuer` as `issue` does. A skipped entry goes on waiting.
 
@@ -162,7 +163,7 @@ nothing further is written. `NextReminder.heldBecause` says why a claim was pass
 | `blocked` | a block at the claim, the person or the company |
 | `instalments` | the plan is being kept |
 | `smallAmount` | less is open than `smallestAmount` (1.00 unless set) |
-| `paymentsNotBooked` | payments are not confirmed up to the day it fell due |
+| `paymentsNotBooked` | payments are not confirmed up to the day it fell due; for instalments, up to the day after the last day of grace |
 | `setup` | the fee cannot be booked: an account or an open fiscal year is missing, or the fee has another currency |
 | `error` | the open item or something it needs cannot be read |
 

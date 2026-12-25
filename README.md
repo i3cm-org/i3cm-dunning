@@ -47,7 +47,7 @@ within the last three days that all payments are booked. Otherwise people would 
 3. For each VAT rate add an `invoicing:TaxAccount`. Mark the bank and cash accounts in `accounting` as payment
    accounts (`payment`).
 4. Fill in `accounting:Issuer` with name, address and tax number, and open a fiscal year.
-5. Assign the profiles. Switch `dunningActive` on when dunning may begin.
+5. Assign the profiles. Whoever confirms that payments are booked needs `accounting:clerk`. Switch `dunningActive` on when dunning may begin.
 
 | Profile | For |
 |---|---|

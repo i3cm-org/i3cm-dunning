@@ -310,3 +310,4 @@ invoicing-waiting-why-issuer-postcode = Postleitzahl des Rechnungsstellers fehlt
 invoicing-waiting-why-issuer-city = Ort des Rechnungsstellers fehlt
 invoicing-waiting-why-issuer-taxNumber = Steuernummer des Rechnungsstellers fehlt
 invoicing-waiting-why-servicePeriod = Leistungszeitraum endet vor seinem Beginn
+invoicing-waiting-why-exemptionReason = Befreiungsgrund zur Umsatzsteuer fehlt

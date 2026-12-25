@@ -1126,7 +1126,13 @@ fn instalments_rest_dunning_until_one_is_missed() {
     assert_eq!(w.morning("2027-03-20")["held"], 1);
     // due on 1 April, three days of grace
     assert_eq!(w.morning("2027-04-04")["held"], 1);
-    assert_eq!(w.morning("2027-04-05")["written"], 1);
+    // payments are always confirmed up to the day before: the plan ends a day later, but it ends
+    let until = |day: &str| *w.through.borrow_mut() = Some(day.into());
+    until("2027-04-04");
+    assert_eq!(w.on("2027-04-05").scheduled(dunning::remind)["held"], 1);
+    assert_eq!(w.attr(&item, NEXT, "heldBecause"), "paymentsNotBooked");
+    until("2027-04-05");
+    assert_eq!(w.on("2027-04-06").scheduled(dunning::remind)["held"], 0);
     let p = w.only(PLAN);
     assert_eq!(w.attr(&p, PLAN, "endReason"), "missed");
     let again = w.last_reminder(&item);
@@ -2086,9 +2092,29 @@ fn the_vat_stands_at_the_line_and_the_line_counts() {
     w.waiting("old", "50.00", &[("50.00", "rev19")]);
     let refused = w.run(run::issue_waiting, json!({ "ids": ["old"] }));
     assert_eq!(refused["skipped"][0]["why"], json!(["booking"]));
-    w.set("old_1", ENTRY_LINE, json!({ "taxCategory": "E" }));
+    for (vat, why) in [
+        (json!({ "taxRate": "7" }), "booking"),
+        (json!({ "taxCategory": "S", "taxRate": "101" }), "booking"),
+        // the account has another category, so its reason would not count
+        (
+            json!({ "taxCategory": "E", "taxRate": null }),
+            "exemptionReason",
+        ),
+    ] {
+        w.set("old_1", ENTRY_LINE, vat);
+        let out = w.run(run::issue_waiting, json!({ "ids": ["old"] }));
+        assert_eq!(out["skipped"][0]["why"], json!([why]));
+    }
+    w.set("old_1", ENTRY_LINE, json!({ "exemptionReason": "club" }));
     let done = w.run(run::issue_waiting, json!({ "ids": ["old"] }));
     assert_eq!(done["issued"].as_array().unwrap().len(), 1, "{done}");
+    // a line that says nothing gets the VAT of its account
+    w.waiting("fee", "5.00", &[("5.00", "rev0")]);
+    w.run(run::issue_waiting, json!({ "ids": ["fee"] }));
+    assert_eq!(
+        w.attr("fee_1", ENTRY_LINE, "exemptionReason"),
+        "small business"
+    );
 }
 
 #[test]

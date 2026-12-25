@@ -310,3 +310,4 @@ invoicing-waiting-why-issuer-postcode = The postcode of the issuer is missing
 invoicing-waiting-why-issuer-city = The city of the issuer is missing
 invoicing-waiting-why-issuer-taxNumber = The tax number of the issuer is missing
 invoicing-waiting-why-servicePeriod = The service period ends before it starts
+invoicing-waiting-why-exemptionReason = The reason for the VAT exemption is missing

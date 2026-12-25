@@ -1,5 +1,5 @@
 import { ns, defaultView, partOf, indexed, searchable, unique, requires, iconWeight, Ref, Enum, LocalDate, Money, Int, Decimal, Text } from "@i3cm/lib";
-import { Carrier, ModuleConfig, Person } from "@i3cm/base";
+import { Carrier, Company, ModuleConfig, Person } from "@i3cm/base";
 import { Account, Debtor, JournalEntry, OpenItem } from "@i3cm/accounting";
 
 /**
@@ -117,8 +117,8 @@ export class Outside {
   outsideNote?: string;
 }
 
-/** No reminders until a day: for one open item, or for everything of a person. */
-@ns("invoicing") @requires(OpenItem, Person) @defaultView({ icon: "block.svg" }) @iconWeight(12)
+/** No reminders until a day: for one open item, or for everything of a person or company. */
+@ns("invoicing") @requires(OpenItem, Person, Company) @defaultView({ icon: "block.svg" }) @iconWeight(12)
 export class DunningBlock {
   blockReason!: string;
   /** The last day of the block. */

@@ -453,9 +453,13 @@ pub fn books(sys: &dyn Host) -> Result<Books, String> {
     })
 }
 
-/// Name of a debtor on letters: the billing name, else first and last name of the person.
+/// Name of a debtor on letters: the billing name, else the name of the company, else first and last
+/// name of the person.
 pub fn debtor_name(view: &Value) -> Option<String> {
     if let Some(n) = part(view, DEBTOR).and_then(|d| text(d, "name")) {
+        return Some(n.to_string());
+    }
+    if let Some(n) = part(view, crate::COMPANY).and_then(|c| text(c, "name")) {
         return Some(n.to_string());
     }
     let p = part(view, crate::PERSON)?;

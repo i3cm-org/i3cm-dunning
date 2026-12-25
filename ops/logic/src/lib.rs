@@ -46,6 +46,7 @@ pub const OPEN_ITEM: &str = "accounting:OpenItem";
 pub const DEBTOR: &str = "accounting:Debtor";
 pub const ISSUER: &str = "accounting:Issuer";
 pub const PERSON: &str = "base:Person";
+pub const COMPANY: &str = "base:Company";
 
 /// The module's room; entries are booked in the room of `accounting`.
 pub const ROOM: &str = "invoicing";

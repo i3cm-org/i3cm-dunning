@@ -20,12 +20,12 @@ the tenant's time zone.
 | `dunningState` | `id` of an open item | reads the item | where a claim stands, what comes next, and why it is not reminded now |
 
 A block is set by attaching `invoicing:DunningBlock` (`blockReason`, `blockedUntil`) to an open item
-or a person.
+or a person or company.
 
 `issue` refuses invoice dates in the future. When two invoices are issued at the same moment, the kernel
 may refuse one of them with `integrity.not_unique`: call it again, no number is lost.
 
-`dunningState` names the customer only to callers who may read the person.
+`dunningState` names the customer only to callers who may read the person or company.
 
 ## Goods
 
@@ -53,7 +53,7 @@ round. It does not know which rate is the reduced one: choose the account accord
    customer pays exactly the end prices.
 4. When both kinds share a rate, each is worked out on its own and then added.
 
-`accounting:invoiceData` (0.6.0) works VAT out from the net and refuses invoices with end prices
+`accounting:invoiceData` (as of 0.7.0) works VAT out from the net and refuses invoices with end prices
 where that differs by a cent. Booking them works.
 
 ## When a claim is reminded
@@ -69,7 +69,7 @@ nothing further is written. `NextReminder.heldBecause` says why a claim was pass
 
 | Value | Meaning |
 |---|---|
-| `blocked` | a block at the claim or the person |
+| `blocked` | a block at the claim, the person or the company |
 | `instalments` | the plan is being kept |
 | `smallAmount` | less is open than `smallestAmount` (1.00 unless set) |
 | `paymentsNotBooked` | payments are not confirmed up to the day it fell due |

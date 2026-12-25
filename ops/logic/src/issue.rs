@@ -352,7 +352,7 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
             "invoicing.incomplete",
             422,
             "the invoice cannot be issued: something is missing",
-            "Fill in what `missing` names, then issue it again. `issuer` is accounting:Issuer, `customer` the billing data of the person, `settings` the module's settings, `fiscalYear` an open fiscal year for the invoice date.",
+            "Fill in what `missing` names, then issue it again. `issuer` is accounting:Issuer, `customer` the billing data of the person or company, `settings` the module's settings, `fiscalYear` an open fiscal year for the invoice date.",
             json!({ "id": id, "missing": missing }),
         ));
     };
@@ -397,6 +397,8 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let (name, mut ops) = entry_ops(&entry, &bookings);
     let address: Vec<String> = [
         Some(buyer_name.clone()),
+        // from `accounting` 0.7.0 on
+        text(deb, "contactName").map(String::from),
         text(deb, "street").map(String::from),
         Some(format!(
             "{} {}",

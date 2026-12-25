@@ -24,7 +24,7 @@ jobs:
       kernel-ref: v0.13.0-alpha.1
       # packages of the required modules, pinned by SHA-256
       module-deps: |
-        https://github.com/i3cm-org/i3cm-accounting/releases/download/v0.6.0/accounting-0.6.0.tar.gz 6c2a7c2da3102784d74212a25c8b322ceef4700321c5b47159a10a1e07cd304e
+        https://github.com/i3cm-org/i3cm-accounting/releases/download/v0.7.0/accounting-0.7.0.tar.gz 3697eb3249955ecceb724768e71289a4f663267e83ce5a0acd4d0985f8b1c330
       # the component crate only builds for wasm32-wasip2; the logic crate holds the tests
       test-command: cargo test --locked -p invoicing-logic
 

@@ -11,12 +11,13 @@ The module is under development: nothing is released, and names may still change
 - **Invoices.** A draft has positions with quantity, unit price and revenue account. A price is net
   or an end price with VAT. Issuing gives the invoice its number, books it, finalizes the entry and
   freezes the invoice, all in one order: either everything happens or nothing.
+- **Customers** are persons or, with `accounting` 0.7.0, companies.
 - **Reminders.** Each customer group has stages: after so many days, at this fee. A schedule writes
   the reminders that are due, each with a number of its own. A fee is booked as a claim of its own
   and is never reminded itself.
 - **Articles and goods**, if the modules `catalog` and `stock` are active: a position takes text and
   price of an article, and issuing notes what is still to be handed out, or takes it out at once.
-- **Exceptions.** A block until a day (for one claim or a whole person), instalments, a returned
+- **Exceptions.** A block until a day (for one claim or a whole person or company), instalments, a returned
   letter, claims taken over from before.
 - **The end.** After the last stage somebody decides: remind once more, wait, agree instalments, or
   pursue the claim elsewhere.
@@ -32,7 +33,6 @@ the last three days that all payments are booked. Otherwise people would be remi
 | Cancelling an issued invoice (`cancel`) | answers `invoicing.not_available` |
 | Issuing many prepared entries at once (`startRun`) | answers `invoicing.not_available` |
 | Reversing the fee of a reminder taken back | the reminder is marked `feeToReverse` |
-| Companies as customers | persons only, as in `accounting` |
 | Sets whose parts are taxed differently | a position per part, by hand |
 | Tasks for the clerk | the views `toSend` and `decisions` |
 
@@ -68,7 +68,7 @@ cargo build --release --target wasm32-wasip2 -p invoicing-ops
 The types need the kernel's `typecat` and the module `accounting`:
 
 ```sh
-node $KERNEL/tools/typecat/typecat.mjs types --module accounting-0.6.0.tar.gz --module . --out catalog.json
+node $KERNEL/tools/typecat/typecat.mjs types --module accounting-0.7.0.tar.gz --module . --out catalog.json
 ```
 
 ## License

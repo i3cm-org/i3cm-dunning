@@ -15,7 +15,7 @@ pub const PORTION: usize = 8;
 /// After this time a run starts no further item; the next run takes them. The kernel ends an order
 /// after ten seconds and throws all of it away. A reminder with a fee takes from a third of a second
 /// to a whole one, depending on the machine, and a good third of a run's time comes after this code.
-const BUDGET: Duration = Duration::from_secs(3);
+pub(crate) const BUDGET: Duration = Duration::from_secs(3);
 /// Reminders are written only while the payments were booked at most so many days ago.
 const FRESH_DAYS: i64 = 3;
 
@@ -223,7 +223,7 @@ fn write_reminder(
     Ok(Some(ops))
 }
 
-/// Schedule `settle`: end blocks, plans and open decisions at paid items and take back reminders
+/// Schedule `settle`: end blocks, plans and open decisions at paid and cancelled items and take back reminders
 /// that have not gone out. An item that is open again gets its next reminder back.
 pub fn settle(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     let started = Instant::now();
@@ -253,19 +253,8 @@ pub fn settle(host: &dyn Host, _params: &Value) -> Result<Value, String> {
             continue;
         };
         let mut ops = vec![];
-        if state.cleared {
-            for (on, t) in [
-                (state.item_block.is_some(), BLOCK),
-                (state.decision, DECISION),
-                (state.outside, OUTSIDE),
-            ] {
-                if on {
-                    ops.push(json!({ "op": "detach", "id": item, "type": t }));
-                }
-            }
-            (state.item_block, state.decision, state.outside) = (None, false, false);
-            ops.extend(state.end_plan(&today, "paid"));
-            ops.extend(state.withdraw_pending("paid"));
+        if state.cleared || state.reversed {
+            ops.extend(state.close(&today));
         }
         ops.extend(state.reconcile(&today));
         ops.push(json!({ "op": "detach", "id": item, "type": SETTLE }));
@@ -286,7 +275,7 @@ pub fn decide(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = sys.as_ref();
     let today = sys.today()?;
     let mut state = State::load_billed(sys, id)?;
-    if !state.decision || state.cleared {
+    if !state.decision || state.cleared || state.reversed {
         return Err(error(
             "invoicing.wrong_state",
             409,
@@ -393,7 +382,9 @@ pub fn dunning_state(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if !s.billed {
         return Ok(json!({ "id": id, "state": "notBilled", "why": "notBilled" }));
     }
-    let (state, why) = if s.cleared {
+    let (state, why) = if s.reversed {
+        ("cancelled", Some("cancelled"))
+    } else if s.cleared {
         ("paid", Some("paid"))
     } else if s.outside {
         ("outside", Some("outside"))

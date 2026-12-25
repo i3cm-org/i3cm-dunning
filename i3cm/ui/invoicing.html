@@ -3,6 +3,7 @@
 </template>
 <template data-aspect="invoices" data-type="invoicing:Invoice">
   <base-action op="invoicing/copyAsDraft" params='{"id": "{id}"}'><span data-label="copyAction">Copy as draft</span></base-action>
+  <invoicing-form op="cancel" text="cancelInvoice" without="reversedBy reverses" fields="reason:text fees:check"></invoicing-form>
 </template>
 <template data-aspect="unsent" data-type="invoicing:Billing">
   <invoicing-state></invoicing-state>

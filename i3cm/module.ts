@@ -47,8 +47,8 @@ export const filters: Record<string, FilterDef> = {
   issued: { type: "invoicing:Invoice", where: "status = 'issued'" },
   /** Reminders that still have to go out. */
   toSend: { type: "invoicing:Reminder", where: "sentOn.empty() and withdrawnBecause.empty()" },
-  /** Invoices that still have to go out. */
-  unsent: { type: "invoicing:Billing", where: "sentOn.empty()" },
+  /** Invoices that still have to go out; a cancelled one does not. */
+  unsent: { type: "invoicing:Billing", where: "sentOn.empty() and (reversed.empty() or reversed = false)" },
   held: { type: "invoicing:NextReminder", where: "heldBecause.exists()" },
   feesToReverse: { type: "invoicing:Reminder", where: "feeToReverse = true" },
   running: { type: "invoicing:InstalmentPlan", where: "endedOn.empty()" },
@@ -57,6 +57,8 @@ export const operations: OperationDef[] = [
   { name: "issue", impersonates: ["system"] },
   /* needs `catalog`; `issue` hands goods to `stock` if that is active */
   { name: "addArticle" },
+  /* needs `accounting` 0.8.0; `stock` drops the goods not handed out yet */
+  { name: "cancel", impersonates: ["system"] },
   { name: "copyAsDraft" },
   { name: "writeDraft" },
   { name: "preview", dataSource: true },
@@ -70,11 +72,11 @@ export const operations: OperationDef[] = [
   { name: "resume", impersonates: ["system"] },
   { name: "confirmPayments" },
   { name: "dunningState", impersonates: ["system"], dataSource: true },
-  /* not available yet: they need functions of `accounting` that are still to come */
-  { name: "cancel" },
+  /* not available yet: it needs a function of `accounting` that is still to come */
   { name: "startRun" },
   { name: "remind", impersonates: ["system"] },
   { name: "settle", impersonates: ["system"] },
+  { name: "reverseFees", impersonates: ["system"] },
   { name: "guardInvoice", impersonates: ["system"], hookOnly: true },
   { name: "guardMark", hookOnly: true },
   { name: "itemOpened", impersonates: ["system"], hookOnly: true },
@@ -99,6 +101,7 @@ export const hooks: HookDef[] = [
 export const schedules: ScheduleDef[] = [
   { op: "remind", rrule: "FREQ=MINUTELY;INTERVAL=5" },
   { op: "settle", rrule: "FREQ=MINUTELY;INTERVAL=2" },
+  { op: "reverseFees", rrule: "FREQ=MINUTELY;INTERVAL=5" },
 ];
 /** `entry`: a new invoice. `payments`: the clerk confirms that the payments are booked. */
 export const pages: PageDef[] = [

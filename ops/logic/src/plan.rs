@@ -52,11 +52,11 @@ pub fn agree(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = sys.as_ref();
     let today = sys.today()?;
     let mut state = State::load_billed(sys, id)?;
-    if state.cleared || state.plan.is_some() || state.outside {
+    if state.cleared || state.reversed || state.plan.is_some() || state.outside {
         return Err(error(
             "invoicing.wrong_state",
             409,
-            "the claim is paid, pursued elsewhere or has instalments already",
+            "the claim is paid, cancelled, pursued elsewhere or has instalments already",
             "End the running plan first (operation endInstalments).",
             json!({ "id": id }),
         ));

@@ -456,6 +456,15 @@ pub fn copy_as_draft(host: &dyn Host, params: &Value) -> Result<Value, String> {
             json!({ "id": id }),
         )
     })?;
+    if text(inv, "kind") == Some("cancellation") {
+        return Err(error(
+            "invoicing.not_an_invoice",
+            422,
+            "a cancellation is not copied",
+            "Copy the invoice it takes back.",
+            json!({ "id": id }),
+        ));
+    }
     let room = module_room(host)?;
     let pick = |p: &Map<String, Value>, keys: &[&str]| -> Map<String, Value> {
         keys.iter()
@@ -535,7 +544,7 @@ pub fn guard_invoice(host: &dyn Host, params: &Value) -> Result<Value, String> {
         }
         _ => {
             let values = &params["op"]["types"][INVOICE];
-            for k in ["number", "buyerText", "net", "tax", "total"] {
+            for k in ["number", "buyerText", "net", "tax", "total", "cancelReason"] {
                 if values.get(k).is_some_and(|v| !v.is_null()) {
                     return refuse(&format!("`{k}`"));
                 }

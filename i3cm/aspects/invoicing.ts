@@ -1,9 +1,12 @@
 import { aspect } from "@i3cm/lib";
 
+const invoiceAttributes = { number: "number", date: "date", dueDate: "dueDate", subject: "subject", status: "status", total: "total" };
 const invoiceNode = {
-  attributes: { number: "number", date: "date", dueDate: "dueDate", subject: "subject", status: "status", total: "total" },
+  attributes: invoiceAttributes,
   tabs: { lines: { path: "lines", columns: { position: "position", description: "description", quantity: "quantity", unit: "unit", unitPrice: "unitPrice", priceIncludesTax: "priceIncludesTax" } } },
 };
+/** An issued invoice also says what cancelled it, a cancellation what it takes back. */
+const issuedNode = { ...invoiceNode, attributes: { ...invoiceAttributes, kind: "kind", reversedBy: "reversedBy.number", reverses: "reverses.number", cancelReason: "cancelReason" } };
 const invoiceIcons = { "invoicing:Invoice": "invoice.svg", "invoicing:Line": "line.svg" };
 
 /** Drafts not issued yet. */
@@ -17,7 +20,7 @@ export const drafts = aspect("drafts", {
 export const invoices = aspect("invoices", {
   entry: { type: "invoicing:Invoice", groupBy: ["date.toString().substring(0, 7)"], where: "@issued" },
   icons: invoiceIcons,
-  nodes: { "invoicing:Invoice": invoiceNode },
+  nodes: { "invoicing:Invoice": issuedNode },
 });
 
 const reminderNode = {

@@ -58,6 +58,8 @@ export const operations: OperationDef[] = [
   /* needs `catalog`; `issue` hands goods to `stock` if that is active */
   { name: "addArticle" },
   { name: "copyAsDraft" },
+  { name: "writeDraft" },
+  { name: "preview", dataSource: true },
   { name: "markSent", impersonates: ["system"] },
   { name: "markReturned", impersonates: ["system"] },
   { name: "withdrawReminder", impersonates: ["system"] },
@@ -98,7 +100,8 @@ export const schedules: ScheduleDef[] = [
   { op: "remind", rrule: "FREQ=MINUTELY;INTERVAL=5" },
   { op: "settle", rrule: "FREQ=MINUTELY;INTERVAL=2" },
 ];
-/** Where the clerk confirms that the payments are booked. */
+/** `entry`: a new invoice. `payments`: the clerk confirms that the payments are booked. */
 export const pages: PageDef[] = [
+  { name: "entry", level: "work", title: "New invoice", titleKey: "invoicing-page-entry", requires: { profiles: ["author"] } },
   { name: "payments", level: "work", title: "Payments booked", titleKey: "invoicing-page-payments", requires: { profiles: ["clerk"] } },
 ];

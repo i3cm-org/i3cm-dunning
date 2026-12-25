@@ -31,7 +31,9 @@ export class StateElement extends I3cmElement {
         ...text("why", s.why && s.why !== s.state && s.why !== "letterOnItsWay" ? this.t(`invoicing-state-why-${String(s.why)}`) : null),
       ];
     } catch (e) {
-      const err = e as { description?: string | null; message?: string };
+      const err = e as { status?: number; description?: string | null; message?: string };
+      // who may not read the open item simply does not see this
+      if (mine === this.seq && (err.status === 403 || err.status === 404)) return this.replaceChildren();
       rows = [el("p", { role: "alert" }, err.description ?? err.message ?? String(e))];
     }
     if (mine === this.seq) this.replaceChildren(...rows);

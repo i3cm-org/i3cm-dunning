@@ -396,6 +396,31 @@ impl Host for As<'_> {
                         &real("to"),
                     );
                 }
+                "unlink" => {
+                    let id = real("id");
+                    writable(&id);
+                    let end = op["end"].as_str().unwrap();
+                    let others = w.view(&id)["references"][end].clone();
+                    let mut o = w.objects.borrow_mut();
+                    o.get_mut(&id).unwrap()["references"][end] = json!([]);
+                    for other in others.as_array().unwrap() {
+                        let there = o.get_mut(other.as_str().unwrap()).unwrap();
+                        for (_, list) in there["references"].as_object_mut().unwrap() {
+                            list.as_array_mut().unwrap().retain(|x| *x != json!(id));
+                        }
+                    }
+                }
+                "delete" => {
+                    let id = real("id");
+                    writable(&id);
+                    let mut o = w.objects.borrow_mut();
+                    o.remove(&id).unwrap();
+                    for v in o.values_mut() {
+                        for (_, list) in v["references"].as_object_mut().into_iter().flatten() {
+                            list.as_array_mut().unwrap().retain(|x| *x != json!(id));
+                        }
+                    }
+                }
                 "freeze" => {
                     w.objects.borrow_mut().get_mut(&real("id")).unwrap()["frozen"] = json!(true)
                 }
@@ -1175,6 +1200,24 @@ fn a_run_takes_a_portion() {
 }
 
 #[test]
+fn a_run_stops_when_its_time_is_up_and_the_next_one_goes_on() {
+    let w = World::new();
+    for _ in 0..3 {
+        w.sent();
+    }
+    assert_eq!(w.morning("2027-02-07")["written"], 3);
+    w.on("2027-03-01").run(dunning::confirm_payments, json!({}));
+    for v in w.all(REMINDER) {
+        w.run(billing::mark_sent, json!({ "id": v, "date": "2027-02-07" }));
+    }
+    let short = |host: &dyn Host, _: &Value| dunning::remind_within(host, Default::default());
+    let written: Vec<_> = (0..4)
+        .map(|_| w.scheduled(short)["written"].clone())
+        .collect();
+    assert_eq!(written, [1, 1, 1, 0].map(|n| json!(n)));
+}
+
+#[test]
 fn what_the_module_writes_is_its_own() {
     let w = World::new();
     let hook = |on: &str, values: Value| json!({ "phase": "before", "on": on, "id": "x", "op": { "types": { INVOICE: values } } });
@@ -1446,4 +1489,114 @@ fn a_company_is_invoiced_and_blocked_like_a_person() {
     // the billing name goes first
     w.set("acme", DEBTOR, json!({ "name": "Acme Einkauf" }));
     assert_eq!(w.state(&item)["debtor"], "Acme Einkauf");
+}
+
+fn position(text: &str, quantity: &str, price: &str, account: &str) -> Value {
+    json!({ "description": text, "quantity": quantity, "unitPrice": price, "account": account })
+}
+
+#[test]
+fn a_draft_is_written_changed_and_issued() {
+    let w = World::new();
+    let d = w.run(
+        entry::write_draft,
+        json!({ "customer": "erika", "serviceStart": "2027-01-01", "subject": " Chairs ", "intro": "",
+            "lines": [position("Chair", "4", "100", "rev19"), position("Table", "1", "300", "rev19"), position("Fee", "1", "5", "rev0")] }),
+    )["id"].as_str().unwrap().to_string();
+    let lines = |d: &str| end_of(&As(&w, false), &w.view(d), d, "lines").unwrap();
+    assert_eq!(w.attr(&d, INVOICE, "subject"), "Chairs");
+    let empty = |k: &str| {
+        part(&w.view(&d), INVOICE)
+            .unwrap()
+            .get(k)
+            .is_none_or(Value::is_null)
+    };
+    assert!(empty("intro"));
+    let old = lines(&d);
+    // the second goes, the first changes, the third moves up and gets another account
+    let line = |id: &str, mut l: Value| {
+        l["id"] = json!(id);
+        l
+    };
+    w.run(
+        entry::write_draft,
+        json!({ "id": d, "subject": "", "customer": "erika", "lines": [
+            line(&old[0], position("Chair", "3", "100", "rev19")), line(&old[2], position("Fee", "1", "5", "rev19")),
+            position("Work", "2.5", "40", "rev19")] }),
+    );
+    let new = lines(&d);
+    assert_eq!((new.len(), new.contains(&old[1])), (3, false));
+    assert_eq!(
+        first_end(&w.view(&old[2]), "account").as_deref(),
+        Some("rev19")
+    );
+    assert_eq!(w.attr(&old[2], LINE, "position"), 2);
+    assert!(empty("subject"));
+    assert_eq!(w.attr(&d, INVOICE, "serviceStart"), "2027-01-01");
+    let e = w.fails(issue::issue, json!({ "id": d, "version": -1 }));
+    assert_eq!(e["error_id"], "invoicing.draft_changed");
+    let seen = w.view(&d)["_version"].clone();
+    let r = w.run(issue::issue, json!({ "id": d, "version": seen }));
+    assert_eq!(r["total"], "481.95"); // 405 net
+    let e = w.fails(entry::write_draft, json!({ "id": d, "lines": [] }));
+    assert_eq!(e["error_id"], "invoicing.already_issued");
+}
+
+#[test]
+fn a_draft_names_the_position_that_is_wrong() {
+    let w = World::new();
+    let d = w.draft(&[("1", "5", "rev0")]);
+    let other = w.draft(&[("1", "5", "rev0")]);
+    let theirs = end_of(&As(&w, false), &w.view(&other), &other, "lines").unwrap()[0].clone();
+    let good = position("Work", "1", "5", "rev0");
+    for (k, v) in [
+        ("description", " "),
+        ("quantity", "one"),
+        ("unitPrice", ""),
+        ("account", ""),
+        ("id", &theirs),
+    ] {
+        let mut bad = good.clone();
+        bad[k] = json!(v);
+        let e = w.fails(entry::write_draft, json!({ "id": d, "lines": [good, bad] }));
+        assert_eq!(
+            (&e["error_id"], &e["params"]["position"]),
+            (&json!("invoicing.bad_line"), &json!(2)),
+            "{k}"
+        );
+    }
+    let e = w.fails(
+        entry::write_draft,
+        json!({ "id": d, "date": "2027-02-30", "lines": [good] }),
+    );
+    assert_eq!(e["error_id"], "invoicing.bad_date");
+    let e = w.fails(
+        entry::write_draft,
+        json!({ "id": d, "subject": 7, "lines": [good] }),
+    );
+    assert_eq!(e["error_id"], "invoicing.bad_text");
+    let mut fine = good.clone();
+    fine["unitPrice"] = json!("1.2345678");
+    let e = w.fails(entry::write_draft, json!({ "id": d, "lines": [fine] }));
+    assert_eq!(e["error_id"], "invoicing.bad_line");
+    w.set("rev0", ACCOUNT, json!({ "active": false }));
+    let e = w.fails(issue::issue, json!({ "id": d }));
+    assert_eq!(e["error_id"], "invoicing.bad_line");
+}
+
+#[test]
+fn the_preview_adds_up_as_the_invoice_does() {
+    let w = World::new();
+    let mut gross = position("Ticket", "1", "15", "rev19");
+    gross["priceIncludesTax"] = json!(true);
+    let r = w.run(
+        entry::preview,
+        json!({ "lines": [position("Work", "3", "33.335", "rev19"), gross, position("Fee", "1", "20", "rev0")] }),
+    );
+    assert_eq!(r["amounts"], json!(["100.01", "15.00", "20.00"]));
+    assert_eq!(
+        (&r["net"], &r["tax"], &r["total"]),
+        (&json!("132.62"), &json!("21.39"), &json!("154.01"))
+    );
+    assert_eq!(w.all(LINE).len(), 0);
 }

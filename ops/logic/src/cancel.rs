@@ -2,6 +2,7 @@
 //! `accounting` and the end of dunning, all in one order. Fees are reversed by a schedule.
 
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use crate::articles;
@@ -232,6 +233,34 @@ pub fn cancel(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
+/// Was a claim of this entry settled with a discount that still counts? Then `accounting` reverses the
+/// entry only after the payment.
+fn discounted(sys: &dyn Host, view: &Value, entry: &str) -> Result<bool, String> {
+    for line in end_of(sys, view, entry, "lines")? {
+        let Some(item) = first_end(&sys.get(&line)?, "openItem") else {
+            continue;
+        };
+        // what is settled by each line, and whether a discount is among it
+        let mut by: BTreeMap<String, (i128, bool)> = BTreeMap::new();
+        for c in end_of(sys, &sys.get(&item)?, &item, "clearings")? {
+            let c = sys.get(&c)?;
+            let Some(values) = part(&c, "accounting:Clearing") else {
+                return Ok(true);
+            };
+            // lines that cannot be read count as one
+            let settled = by
+                .entry(first_end(&c, "by").unwrap_or_default())
+                .or_default();
+            settled.0 += parse_money(&values["amount"])?.0;
+            settled.1 |= text(values, "kind") == Some("discount");
+        }
+        if by.values().any(|(sum, discount)| *discount && *sum > 0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Schedule `reverseFees`: book back the fees of reminders that are no longer claimed.
 pub fn reverse_fees(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     let started = Instant::now();
@@ -263,6 +292,11 @@ pub fn reverse_fees(host: &dyn Host, _params: &Value) -> Result<Value, String> {
                 continue;
             };
             match first_end(&ev, "reversedBy") {
+                // `accounting` would refuse it, and with it the fees of all others
+                None if discounted(sys, &ev, &entry).unwrap_or(true) => {
+                    waiting += 1;
+                    continue;
+                }
                 None => {
                     let r = part(&view, REMINDER);
                     let number = r.and_then(|r| text(r, "number")).unwrap_or_default();

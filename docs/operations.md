@@ -100,7 +100,11 @@ A cancelled claim is never reminded. If a payment on it is returned after its cr
 item in `accounting` is open again and the customer owes the amount: look after it there.
 
 The answer names the `cancellation` and its `number`. `send` is true if the invoice had gone out: then
-the customer needs the cancellation too. The module does not keep track of that yet.
+the customer needs the cancellation too. It gets a document like the invoice (see [Letters](#letters)).
+
+An invoice paid with a discount is refused by `accounting` (0.12.0, `accounting.discount_taken`): reverse the
+payment first, cancel the invoice, then book the payment again without the discount. The fee of a reminder
+paid that way is booked back once its payment is reversed.
 
 An invoice is cancelled at most once, a cancellation never. To correct an invoice, cancel it, copy
 it with `copyAsDraft` and change the copy.

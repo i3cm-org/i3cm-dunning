@@ -20,6 +20,8 @@ const REFS: &[(&str, &str, &str)] = &[
     ("accounting:JournalLine.account", "account", "lines"),
     ("accounting:OpenItem.line", "line", "openItem"),
     ("accounting:OpenItem.debtor", "debtor", "openItems"),
+    ("accounting:Clearing.item", "item", "clearings"),
+    ("accounting:Clearing.by", "by", "clearings"),
     ("invoicing:Invoice.customer", "customer", "invoices"),
     ("invoicing:Invoice.entry", "entry", "invoice"),
     ("invoicing:Invoice.issuedBy", "issuedBy", "issuedInvoices"),
@@ -1912,11 +1914,34 @@ fn fees_of_reminders_that_went_out_may_stay() {
         cancel::cancel,
         json!({ "id": invoice, "reason": "left", "fees": false }),
     );
+    // a fee paid with a discount waits until that payment is reversed; the others do not
+    let fee = first_end(&w.view(&second), "feeEntry").unwrap();
+    let claim = w.view(&fee)["references"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|l| first_end(&w.view(l.as_str().unwrap()), "openItem"))
+        .unwrap();
+    w.put("bank-line", "accounting:JournalLine", json!({}));
+    for (id, amount) in [("less", "1.00"), ("back", "-1.00")] {
+        w.put(
+            id,
+            "accounting:Clearing",
+            json!({ "amount": eur(amount), "kind": "discount" }),
+        );
+        w.link("accounting:Clearing.item", id, &claim);
+        w.link("accounting:Clearing.by", id, "bank-line");
+        if id == "less" {
+            assert_eq!(
+                w.scheduled(cancel::reverse_fees),
+                json!({ "reversed": 0, "waiting": 1 })
+            );
+        }
+    }
     // without an open year for today the fees wait, a drafted reversal is left to its author
     w.set("y27", YEAR, json!({ "status": "closed" }));
     assert_eq!(w.scheduled(cancel::reverse_fees)["skipped"], "fiscalYear");
     w.set("y27", YEAR, json!({ "status": "open" }));
-    let fee = first_end(&w.view(&second), "feeEntry").unwrap();
     w.put("byhand", ENTRY, json!({ "status": "draft" }));
     w.link("accounting:JournalEntry.reverses", "byhand", &fee);
     assert_eq!(

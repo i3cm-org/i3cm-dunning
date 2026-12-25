@@ -502,6 +502,12 @@ pub fn debtor_name(view: &Value) -> Option<String> {
 
 /// The open fiscal year a day lies in.
 pub fn year_of(sys: &dyn Host, day: &str) -> Result<Option<String>, String> {
+    Ok(years_of(sys, day)?.into_iter().next())
+}
+
+/// All open fiscal years a day lies in; there should be one.
+pub fn years_of(sys: &dyn Host, day: &str) -> Result<Vec<String>, String> {
+    let mut out = vec![];
     for id in find(sys, crate::YEAR, Some("status = 'open'"), 500)? {
         let v = sys.get(&id)?;
         let Some(y) = part(&v, crate::YEAR) else {
@@ -510,10 +516,10 @@ pub fn year_of(sys: &dyn Host, day: &str) -> Result<Option<String>, String> {
         if text(y, "startDate").is_some_and(|s| s <= day)
             && text(y, "endDate").is_some_and(|e| day <= e)
         {
-            return Ok(Some(id));
+            out.push(id);
         }
     }
-    Ok(None)
+    Ok(out)
 }
 
 /// Does the account make open items of its debit lines?

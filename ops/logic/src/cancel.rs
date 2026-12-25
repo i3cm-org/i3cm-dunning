@@ -7,7 +7,7 @@ use std::time::Instant;
 use crate::articles;
 use crate::dunning::{BUDGET, PORTION};
 use crate::money::{format_decimal, money, parse_money, parse_value, times};
-use crate::state::{State, books, write, year_of};
+use crate::state::{State, books, write, years_of};
 use crate::{
     ENTRY, Host, INVOICE, LINE, REMINDER, end_of, error, find, first_end, int, local, module_only,
     module_room, needs, next_number, not_allowed, part, text,
@@ -129,13 +129,16 @@ pub fn cancel(host: &dyn Host, params: &Value) -> Result<Value, String> {
             "Report this to the operator.",
         ));
     };
-    let item = first_end(&whole, "billings");
-    if let Some(i) = &item
-        && crate::billing::invoice_of(sys, &sys.get(i)?).as_deref() != Some(id)
-    {
+    // a claim taken over under this invoice is not settled by reversing its booking
+    let items = end_of(sys, &whole, id, "billings")?;
+    let mut foreign = false;
+    for i in &items {
+        foreign |= crate::billing::invoice_of(sys, &sys.get(i)?).as_deref() != Some(id);
+    }
+    if foreign {
         return Err(refused(
             id,
-            "its claim comes from another booking, for instance a returned payment of a closed year",
+            "a claim under it comes from another booking, for instance a returned payment of a closed year",
             "Reverse that booking in accounting.",
         ));
     }
@@ -202,9 +205,9 @@ pub fn cancel(host: &dyn Host, params: &Value) -> Result<Value, String> {
     ops.push(json!({ "op": "freeze", "id": name }));
 
     let mut sent = false;
-    if let Some(i) = &item {
+    for i in &items {
         let mut state = State::load(sys, i)?;
-        sent = state.sent.is_some();
+        sent |= state.sent.is_some();
         // the hooks of `accounting` may still have to run
         (state.cleared, state.reversed) = (true, true);
         ops.extend(state.close(&today));
@@ -239,7 +242,8 @@ pub fn reverse_fees(host: &dyn Host, _params: &Value) -> Result<Value, String> {
         return Ok(json!({ "reversed": 0 }));
     }
     let today = sys.today()?;
-    if year_of(sys, &today)?.is_none() {
+    // `accounting` wants exactly one
+    if years_of(sys, &today)?.len() != 1 {
         return Ok(json!({ "skipped": "fiscalYear" }));
     }
     let (mut reversed, mut waiting) = (0, 0);
@@ -263,7 +267,7 @@ pub fn reverse_fees(host: &dyn Host, _params: &Value) -> Result<Value, String> {
                     let number = r.and_then(|r| text(r, "number")).unwrap_or_default();
                     sys.call(
                         "accounting:reverse",
-                        &json!({ "id": entry, "postingDate": today, "documentNumber": number, "reason": format!("{number}: fee taken back") }),
+                        &json!({ "id": entry, "postingDate": today, "documentNumber": number, "reason": number }),
                     )?;
                     reversed += 1;
                 }

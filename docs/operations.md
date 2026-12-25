@@ -14,7 +14,7 @@ the tenant's time zone.
 | `markSent` | `id`, `date`? | `clerk` | the letter went out: an open item stands for its invoice, or a reminder |
 | `markReturned` | `id`, `date`? | `clerk` | the letter did not arrive; it has to go out again |
 | `withdrawReminder` | `id` of a reminder, `until`, `note`? | `clerk` | takes back a reminder that has not gone out and blocks the claim through `until`; then the stage is due again |
-| `takeOver` | `id` of an open item, `sentOn`, `number` or `invoice`, `stage`? | `clerk` | looks after a claim from before |
+| `takeOver` | `id` of an open item, `sentOn`, `number` or `invoice`, `stage`? | `clerk` | looks after a claim from before; `invoice` only if no other claim belongs to it, else give its `number` |
 | `agreeInstalments` | `id`, and `count` with `first`, or `instalments: [{due, amount}]` | `clerk` | instalments that add up to the open amount |
 | `endInstalments` | `id` of the open item | `clerk` | ends the plan; dunning goes on where it stood |
 | `decide` | `id`, `answer`: `remind`, `wait` (`until`, `note`) or `outside` (`note`?) | `clerk` | how to go on after the last stage |
@@ -32,7 +32,7 @@ may refuse one of them with `integrity.not_unique`: call it again, no number is 
 
 ## Cancelling
 
-`cancel` needs `accounting` 0.8.0. In one order it
+In one order `cancel`
 
 - writes a cancellation: an invoice of the kind `cancellation` with the next number of the same series,
   dated today, with the same positions at negative quantities and the amounts below zero. Of an invoice
@@ -49,7 +49,12 @@ may refuse one of them with `integrity.not_unique`: call it again, no number is 
 Reminder fees are claims of their own. Unless `fees` is `false`, those of this invoice are taken back as
 well; fees of reminders that never went out always are. The schedule `reverseFees` (every five
 minutes, up to 8 at a time) books them back and clears `Reminder.feeToReverse`. It also does so for reminders taken back
-because the invoice was paid or by hand. Without an open fiscal year for today it waits.
+because the invoice was paid or by hand. Unless exactly one open fiscal year covers today it waits.
+It does not know of a fee booked back by hand without `JournalEntry.reverses`: clear the mark of such a
+reminder, or it is booked back again.
+
+A cancelled claim is never reminded. If a payment on it is returned after its credit was used up, the
+item in `accounting` is open again and the customer owes the amount: look after it there.
 
 The answer names the `cancellation` and its `number`. `send` is true if the invoice had gone out: then
 the customer needs the cancellation too. The module does not keep track of that yet.
@@ -59,7 +64,7 @@ it with `copyAsDraft` and change the copy.
 
 | Error | Status | When |
 |---|---|---|
-| `invoicing.not_cancellable` | 409 | the invoice is a draft, a cancellation or cancelled already, or its claim comes from another booking |
+| `invoicing.not_cancellable` | 409 | the invoice is a draft, a cancellation or cancelled already, or a claim under it comes from another booking |
 | `accounting.already_reversed` | 409 | its booking was reversed in `accounting`, or somebody drafted that |
 | `accounting.no_open_year` | 422 | there is no open fiscal year for today |
 
@@ -94,7 +99,8 @@ where that differs by a cent. Booking them works.
 
 ## When a claim is reminded
 
-Two schedules work through portions of 8 open items. `remind` (every five minutes) takes those
+Two schedules work through portions of 8 open items; a third books fees back (see
+[Cancelling](#cancelling)). `remind` (every five minutes) takes those
 whose day has come and that were not looked at today, and again those that waited for the payments
 once these are confirmed up to today; `settle` (every two minutes) tidies up what
 was paid or cancelled.
@@ -114,7 +120,8 @@ nothing further is written. `NextReminder.heldBecause` says why a claim was pass
 
 A portion is one order: if the kernel refuses one item, the portion is rolled back and tried again.
 Until that item is put right, the items after it wait as well: in `remind` for their reminder, in `settle`
-also for being reminded again after a payment was taken back. The runs of the schedules show the error.
+also for being reminded again after a payment was taken back. The same holds for
+a fee `accounting` refuses to book back. The runs of the schedules show the error.
 
 ## Where the user interface offers them
 

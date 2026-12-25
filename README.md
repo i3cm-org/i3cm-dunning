@@ -39,7 +39,7 @@ the last three days that all payments are booked. Otherwise people would be remi
 
 ## Setting up
 
-1. Activate `accounting`, then `invoicing`. Activation makes the customer group "Standard" (14 days
+1. Activate `accounting` (0.8.0 or later), then `invoicing`. Activation makes the customer group "Standard" (14 days
    to pay, two stages of 14 days, no fee) and the settings.
 2. In the settings (`invoicing:Config`) link the account of receivables; it must have open items.
    With fees, link an account for them too.

@@ -1853,3 +1853,29 @@ fn a_long_invoice_is_taken_back_by_sums() {
     assert_eq!(w.attr(&d, INVOICE, "net"), money::money(sums.net, "EUR"));
     assert_eq!(w.attr(&d, INVOICE, "tax"), money::money(sums.tax, "EUR"));
 }
+
+#[test]
+fn a_claim_taken_over_under_an_invoice_keeps_it_from_being_cancelled() {
+    let w = World::new();
+    let first = w.sent();
+    let invoice = first_end(&w.view(&first), "billedInvoice").unwrap();
+    let other = w.sent();
+    w.link("invoicing:Billing.billedInvoice", &other, &invoice);
+    let refused = json!({ "id": invoice, "reason": "x" });
+    assert_eq!(
+        w.fails(cancel::cancel, refused)["error_id"],
+        "invoicing.not_cancellable"
+    );
+    // and nothing is taken over under a cancelled one
+    let d = w.draft(&[("1", "10", "rev0")]);
+    w.run(issue::issue, json!({ "id": d }));
+    w.run(cancel::cancel, json!({ "id": d, "reason": "x" }));
+    w.put("old", OPEN_ITEM, json!({ "dueDate": "2027-01-01", "amount": eur("9.00"), "openAmount": eur("9.00"), "status": "open" }));
+    assert_eq!(
+        w.fails(
+            billing::take_over,
+            json!({ "id": "old", "sentOn": "2027-01-01", "invoice": d })
+        )["error_id"],
+        "invoicing.wrong_state"
+    );
+}

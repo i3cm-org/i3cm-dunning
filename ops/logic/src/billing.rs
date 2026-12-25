@@ -278,6 +278,10 @@ pub fn take_over(host: &dyn Host, params: &Value) -> Result<Value, String> {
                 json!({ "id": i }),
             ));
         }
+        // read as the module: the caller may not see the cancellation
+        if first_end(&sys.get(i)?, "reversedBy").is_some() {
+            return Err(wrong_state(i, "the invoice is cancelled"));
+        }
     }
     let stage = params["stage"].as_i64().unwrap_or(0);
     if !(0..=99).contains(&stage) {

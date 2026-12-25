@@ -1295,6 +1295,12 @@ fn what_the_module_writes_is_its_own() {
         w.fails(issue::guard_invoice, delete)["error_id"],
         "invoicing.not_deletable"
     );
+    let reminder = json!({ "phase": "before", "on": "delete", "id": "m" });
+    assert_eq!(
+        w.fails(dunning::guard_reminder, reminder.clone())["error_id"],
+        "invoicing.not_deletable"
+    );
+    assert!(dunning::guard_reminder(&As(&w, true), &reminder).is_ok());
     assert_eq!(
         w.fails(billing::item_opened, json!({ "id": "x" }))["error_id"],
         "invoicing.hook_only"

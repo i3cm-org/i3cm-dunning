@@ -368,6 +368,22 @@ pub fn guard_mark(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({}))
 }
 
+/// Hook `before` on deleting a `Reminder`: like the invoice it belongs to, it is kept. The kernel lets
+/// frozen objects be deleted, so it is refused here.
+pub fn guard_reminder(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    hook_only(params)?;
+    if host.me() == host.system()?.me() {
+        return Ok(json!({}));
+    }
+    Err(error(
+        "invoicing.not_deletable",
+        409,
+        "a reminder cannot be deleted",
+        "Withdraw it with the operation `withdrawReminder`.",
+        json!({ "id": params["id"] }),
+    ))
+}
+
 /// Data source `dunningState` (`{id}`): where a claim stands and why it is not reminded now.
 pub fn dunning_state(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = needs(params, "id")?;

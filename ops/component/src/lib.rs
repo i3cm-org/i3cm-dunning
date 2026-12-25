@@ -84,6 +84,7 @@ impl Guest for Invoicing {
             "endInstalments" => plan::end(&host, &p),
             "decide" => dunning::decide(&host, &p),
             "confirmPayments" => dunning::confirm_payments(&host, &p),
+            "guardReminder" => dunning::guard_reminder(&host, &p),
             "guardMark" => dunning::guard_mark(&host, &p),
             "dunningState" => dunning::dunning_state(&host, &p),
             "remind" => dunning::remind(&host, &p),

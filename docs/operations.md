@@ -26,6 +26,9 @@ the tenant's time zone.
 A block is set by attaching `invoicing:DunningBlock` (`blockReason`, `blockedUntil`) to an open item
 or a person or company.
 
+Issued invoices, cancellations and reminders are kept: deleting one is refused with `invoicing.not_deletable`,
+for administrators too. Drafts may be deleted.
+
 `issue` refuses invoice dates in the future. When two invoices are issued at the same moment, the kernel
 may refuse one of them with `value.not_unique`: call it again, no number is lost.
 

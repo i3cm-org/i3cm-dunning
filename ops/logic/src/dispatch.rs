@@ -58,9 +58,14 @@ fn ready(sys: &dyn Host) -> Result<Result<String, &'static str>, String> {
     let from = ["sendFrom", "smtpAccount", "account"]
         .iter()
         .find_map(|k| text(m, k));
+    // every mailbox is a channel; where that part is missing here, this account may not read it, and
+    // `mail` would refuse a retired mailbox in the middle of the run
+    let channel = part(&view, "dms:Channel");
     Ok(if !allowed {
         Err("right")
-    } else if part(&view, "dms:Channel").and_then(|c| text(c, "state")) == Some("retired") {
+    } else if channel.is_none() {
+        Err("channel")
+    } else if channel.and_then(|c| text(c, "state")) == Some("retired") {
         Err("retired")
     } else if text(m, "smtpServer").is_none() {
         Err("smtp")

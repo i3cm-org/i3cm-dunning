@@ -363,8 +363,8 @@ pub fn guard_kept(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Err(error(
         "invoicing.not_deletable",
         409,
-        "reminders and the counters of their numbers and those of invoices cannot be deleted",
-        "Withdraw a reminder with the operation `withdrawReminder`; leave counters alone.",
+        "reminders, the notes on letters sent and the counters of numbers cannot be deleted",
+        "Withdraw a reminder with the operation `withdrawReminder`; leave the others alone.",
         json!({ "id": params["id"] }),
     ))
 }

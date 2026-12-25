@@ -2547,6 +2547,7 @@ fn mailing() -> World {
         "mail:Mailbox",
         json!({ "smtpServer": "smtp.example.org", "account": "kasse@example.org" }),
     );
+    w.attach("box", "dms:Channel", json!({ "state": "active" }));
     w.objects.borrow_mut().get_mut("box").unwrap()["references"]["room"] = json!(["room-mail"]);
     w.set(&w.only(CONFIG), CONFIG, json!({ "mailbox": "box" }));
     w
@@ -2738,7 +2739,7 @@ fn a_mailbox_out_of_use_or_a_large_document_holds_up_nothing() {
     let w = mailing();
     let d = issued(&w);
     w.scheduled(dispatch::dispatch);
-    w.attach("box", "dms:Channel", json!({ "state": "retired" }));
+    w.set("box", "dms:Channel", json!({ "state": "retired" }));
     let later = issued(&w);
     // the one handed over is followed all the same
     outcome(
@@ -2755,7 +2756,13 @@ fn a_mailbox_out_of_use_or_a_large_document_holds_up_nothing() {
         w.attr(&mail_of(&w, &d), dispatch::MAIL, "watchUntil"),
         "2027-01-17"
     );
-    w.set("box", "dms:Channel", json!({ "state": "active" }));
+    // a channel the module may not read is not there for it
+    w.objects.borrow_mut().get_mut("box").unwrap()["parts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|p| p["type"] != "dms:Channel");
+    assert_eq!(w.scheduled(dispatch::dispatch)["off"], "channel");
+    w.attach("box", "dms:Channel", json!({ "state": "active" }));
     let paper = first_end(&w.view(&later), "papers").unwrap();
     w.objects.borrow_mut().get_mut(&paper).unwrap()["content"] = json!({ "size": 9_000_000 });
     assert_eq!(w.scheduled(dispatch::dispatch)["failed"], 1);

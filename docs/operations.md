@@ -25,9 +25,10 @@ the tenant's time zone.
 
 A block is set by attaching `invoicing:DunningBlock` (`blockReason`, `blockedUntil`) to an open item
 or a person or company. To end a block early, set
-`blockedUntil` to yesterday; clerks may not detach it, since the right to do so would reach the whole person.
+`blockedUntil` to yesterday; clerks may not detach it, since the right to do so would reach the whole person. For a
+new block, change the one that is there.
 
-Issued invoices, cancellations, reminders and the counters of their numbers are kept: deleting one is refused with `invoicing.not_deletable`,
+Issued invoices, cancellations, reminders, the notes on letters sent and the counters of numbers are kept: deleting one is refused with `invoicing.not_deletable`,
 for administrators too. Drafts may be deleted.
 
 `issue` refuses invoice dates in the future. When two invoices are issued at the same moment, the kernel
@@ -178,12 +179,13 @@ IDs of both sides for reverse charge and the issuer's for exports.
 
 With the module `mail` the letters go out by themselves. An administrator
 
-1. gives the account of this module the profile `mail:sender` at the room of one mailbox, and
+1. gives the account of this module the profiles `mail:sender` and `dms:channelReader` at the room of one mailbox
+   (the second one shows whether the mailbox is still in use), and
 2. writes the id of that mailbox to `mailbox` of `invoicing:Config`.
 
 Only letters made from then on are sent (`byMail` at `invoicing:Paper`), so older ones never go out all at once.
 The schedule `dispatch` (every minute, up to 5 letters) hands a finished PDF to `mail:sendRendered`. It answers
-`off` with what is missing: `module`, `off` (no mailbox set), `mailbox` (not to be read), `right`, `retired` (the mailbox),
+`off` with what is missing: `module`, `off` (no mailbox set), `mailbox` (not to be read), `right`, `channel` (`dms:channelReader` is missing), `retired` (the mailbox),
 `smtp`, `sender`. Letters handed over before are followed all the same. 300 letters take about an hour. The text of the mail
 is in German and fixed; the letter itself is the attachment.
 

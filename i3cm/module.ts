@@ -116,6 +116,7 @@ export const hooks: HookDef[] = [
   { type: "invoicing:Invoice", on: "link", end: "reverses", phase: "before", op: "guardInvoice" },
   { type: "invoicing:Reminder", on: "delete", phase: "before", op: "guardKept" },
   { type: "invoicing:Counter", on: "delete", phase: "before", op: "guardKept" },
+  { type: "invoicing:LetterMail", on: "delete", phase: "before", op: "guardKept" },
   { type: "invoicing:InstalmentPlan", on: "create", phase: "before", op: "guardPlan" },
   { filter: "@accounting:unpaid", on: "enter", op: "itemOpened" },
   { filter: "@accounting:unpaid", on: "leave", op: "itemSettled" },

@@ -200,7 +200,7 @@ export class Stage {
   fee!: Money;
 }
 
-/** The last number given in a series and year. Written only by the module. A deleted one keeps its series taken, so no number is given twice. */
+/** The last number given in a series and year. Written only by the module. Kept as long as the module is active. */
 @ns("invoicing") @iconWeight(5)
 export class Counter {
   @unique @identifying @indexed series!: string;

@@ -368,9 +368,10 @@ pub fn guard_mark(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({}))
 }
 
-/// Hook `before` on deleting a `Reminder`: like the invoice it belongs to, it is kept. It is not
-/// frozen, as the module goes on writing it; only this hook keeps it.
-pub fn guard_reminder(host: &dyn Host, params: &Value) -> Result<Value, String> {
+/// Hook `before` on deleting a `Reminder` or a `Counter`: both are kept, a reminder like the invoice it
+/// belongs to, a counter because deleted objects do not come back and its series would be lost.
+/// Neither is frozen, as the module goes on writing them; only this hook keeps them.
+pub fn guard_kept(host: &dyn Host, params: &Value) -> Result<Value, String> {
     hook_only(params)?;
     if host.me() == host.system()?.me() {
         return Ok(json!({}));
@@ -378,8 +379,8 @@ pub fn guard_reminder(host: &dyn Host, params: &Value) -> Result<Value, String> 
     Err(error(
         "invoicing.not_deletable",
         409,
-        "a reminder cannot be deleted",
-        "Withdraw it with the operation `withdrawReminder`.",
+        "reminders and the counters of their numbers and those of invoices cannot be deleted",
+        "Withdraw a reminder with the operation `withdrawReminder`; leave counters alone.",
         json!({ "id": params["id"] }),
     ))
 }

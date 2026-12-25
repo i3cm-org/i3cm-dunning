@@ -26,15 +26,16 @@ the tenant's time zone.
 A block is set by attaching `invoicing:DunningBlock` (`blockReason`, `blockedUntil`) to an open item
 or a person or company.
 
-Issued invoices, cancellations and reminders are kept: deleting one is refused with `invoicing.not_deletable`,
+Issued invoices, cancellations, reminders and the counters of their numbers are kept: deleting one is refused with `invoicing.not_deletable`,
 for administrators too. Drafts may be deleted.
 
 `issue` refuses invoice dates in the future. When two invoices are issued at the same moment, the kernel
 may refuse one of them with `value.not_unique`: call it again, no number is lost. `lock.held` means that somebody called an operation
 of the module in an explicit transaction, which holds the counter of the numbers until it ends.
 
-Do not delete a `Counter`: its series stays taken, so that no number is given twice, and issuing in that series
-is refused with `value.not_unique` until the counter is restored.
+While the module is not active, nothing keeps an administrator from deleting its objects. Numbers and series
+of deleted objects stay taken, so that no number is given twice. After deleting a `Counter` that way, issuing in
+its series is refused with `value.not_unique`: leave the counters alone.
 
 `dunningState` names the customer only to callers who may read the person or company.
 

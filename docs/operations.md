@@ -160,7 +160,7 @@ a fee `accounting` refuses to book back. The runs of the schedules show the erro
 
 | View or page | Buttons |
 |---|---|
-| page `entry` (author) | a new invoice: customer, dates, positions; the sums while typing |
+| page `main` (author) | a new invoice: customer, dates, positions; the sums while typing |
 | page `waiting` (issuer) | issue the invoices of prepared entries: choose, invoice date, progress, reasons |
 | `drafts` | the same editor at the draft; issue, once everything is saved |
 | `invoices` | copy as draft, cancel |

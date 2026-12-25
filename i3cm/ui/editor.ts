@@ -14,7 +14,7 @@ const of = (v: View | undefined, type: string): Record<string, unknown> => v?.pa
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /**
- * `<invoicing-editor>`: an invoice with its positions. On the page `entry` it writes a new draft, at a
+ * `<invoicing-editor>`: an invoice with its positions. On the page `main` it writes a new draft, at a
  * draft it changes that one. The server adds up while somebody types; saving is one order.
  * Issuing is offered here, without unsaved changes and for the version read, so what is issued is what
  * was seen.

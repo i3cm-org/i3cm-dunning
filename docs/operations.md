@@ -20,7 +20,6 @@ the tenant's time zone.
 | `endInstalments` | `id` of the open item | `clerk` | ends the plan; dunning goes on where it stood |
 | `decide` | `id`, `answer`: `remind`, `wait` (`until`, `note`) or `outside` (`note`?) | `clerk` | how to go on after the last stage |
 | `resume` | `id` | `clerk` | back from `outside` |
-| `confirmPayments` | `date`? | `clerk` | all payments up to that day are booked |
 | `dunningState` | `id` of an open item | reads the item | where a claim stands, what comes next, and why it is not reminded now |
 
 A block is set by attaching `invoicing:DunningBlock` (`blockReason`, `blockedUntil`) to an open item
@@ -50,7 +49,8 @@ written with the caller's rights: besides `issuer` they need a desk of `accounti
 
 - Each credit line on a revenue account becomes a position with the text of the entry. The other
   credit lines have to be the VAT on them, on the accounts of the settings (`TaxAccount`) and up to a cent
-  per rate; the invoice shows what is booked.
+  per rate; the invoice shows what is booked. The rate is that of the line (`taxCategory`, `taxRate`) or, if it
+  says none, that of its account.
 - The invoice is due after the payment period of the customer group, or on the entry's `dueDate` if
   that is later.
 - One call issues up to 8 invoices and stops after three seconds. It answers `issued`
@@ -59,7 +59,8 @@ written with the caller's rights: besides `issuer` they need a desk of `accounti
   each entry alone to find the one; the page `waiting` does that.
 
 `why` lists reasons. `notWaiting`: the entry is finalized or not marked. `notAllowed`, `unreadable`: rights are
-missing. `booking`: not exactly one debit line on an account with open items, no revenue, or amounts
+missing. `exemptionReason`: a line without VAT that
+says its category needs the reason too. `booking`: not exactly one debit line on an account with open items, no revenue, or amounts
 that do not fit. `servicePeriod`: it ends before it starts. Everything else names what is missing: `text`, `serviceStart` (`serviceEnd` will do), or
 fields of `customer` and `issuer` as `issue` does. A skipped entry goes on waiting.
 
@@ -133,6 +134,9 @@ round. It does not know which rate is the reduced one: choose the account accord
    customer pays exactly the end prices.
 4. When both kinds share a rate, each is worked out on its own and then added.
 
+Issuing writes the VAT of the revenue account at the line of the entry (`taxCategory`, `taxRate`,
+`exemptionReason`), so that a later change of the account leaves the invoice alone.
+
 `accounting:invoiceData` (as of 0.7.0) works VAT out from the net and refuses invoices with end prices
 where that differs by a cent. Booking them works.
 
@@ -144,7 +148,13 @@ whose day has come and that were not looked at today, and again those that waite
 once these are confirmed up to today; `settle` (every two minutes) tidies up what
 was paid or cancelled.
 
-The first stage counts from the due date, at the earliest from the day the invoice went out. Each
+Whether the payments are booked is asked of `accounting` (`paymentsBooked`): the oldest day of all its payment
+accounts counts, and it must not be older than three days. Without a payment account (`Account.payment`), or
+while one of them was never confirmed, nobody is reminded. Confirm with `accounting:confirmPayments` or on the
+page `payments`.
+
+The first stage counts from the due date, at the earliest from the day the invoice went out. It comes two days
+after the due date at the earliest, since payments of the day itself may not be booked yet. Each
 further one counts from the day the reminder before went out. While a letter has not gone out,
 nothing further is written. `NextReminder.heldBecause` says why a claim was passed over:
 
@@ -153,7 +163,7 @@ nothing further is written. `NextReminder.heldBecause` says why a claim was pass
 | `blocked` | a block at the claim, the person or the company |
 | `instalments` | the plan is being kept |
 | `smallAmount` | less is open than `smallestAmount` (1.00 unless set) |
-| `paymentsNotBooked` | payments are not confirmed up to the day it fell due |
+| `paymentsNotBooked` | payments are not confirmed up to the day it fell due; for instalments, up to the day after the last day of grace |
 | `setup` | the fee cannot be booked: an account or an open fiscal year is missing, or the fee has another currency |
 | `error` | the open item or something it needs cannot be read |
 
@@ -176,7 +186,7 @@ a fee `accounting` refuses to book back. The runs of the schedules show the erro
 | `upcoming` | agree instalments, invoice came back |
 | `decisions` | remind once more, wait, agree instalments, pursue elsewhere |
 | `plans` | end the plan |
-| page `payments` (clerk) | confirm that payments are booked |
+| page `payments` (`accounting:clerk`) | confirm in `accounting` that payments are booked |
 
 Only through the API so far: `addArticle`, `takeOver`, `resume` and instalments of different amounts.
 The buttons call the operations above; rights are checked there and nowhere else.

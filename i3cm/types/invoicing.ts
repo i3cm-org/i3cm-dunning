@@ -214,13 +214,6 @@ export class TaxAccount {
   taxBookedOn!: Ref<Account, "taxRates">;
 }
 
-/** Somebody confirms that all payments up to a day are booked. Reminders are written only while the
- *  latest confirmation is recent. */
-@ns("invoicing") @defaultView({ icon: "billing.svg" }) @iconWeight(50)
-export class PaymentsMark {
-  @indexed bookedThrough!: LocalDate;
-}
-
 /** The module's configuration. Who issues the invoices is `accounting:Issuer`. */
 @ns("invoicing") @iconWeight(50)
 export class Config extends ModuleConfig {

@@ -26,8 +26,8 @@ The module is under development: nothing is released, and names may still change
 - **The end.** After the last stage somebody decides: remind once more, wait, agree instalments, or
   pursue the claim elsewhere.
 
-Reminders are written only when dunning is switched on, and only while somebody confirmed within
-the last three days that all payments are booked. Otherwise people would be reminded who have paid.
+Reminders are written only when dunning is switched on, and only while somebody confirmed in `accounting`
+within the last three days that all payments are booked. Otherwise people would be reminded who have paid.
 
 ## Not yet
 
@@ -40,13 +40,14 @@ the last three days that all payments are booked. Otherwise people would be remi
 
 ## Setting up
 
-1. Activate `accounting` (0.9.0 or later), then `invoicing`. Activation makes the customer group "Standard" (14 days
+1. Activate `accounting` (0.10.0 or later), then `invoicing`. Activation makes the customer group "Standard" (14 days
    to pay, two stages of 14 days, no fee) and the settings.
 2. In the settings (`invoicing:Config`) link the account of receivables; it must have open items.
    With fees, link an account for them too.
-3. For each VAT rate add an `invoicing:TaxAccount`.
+3. For each VAT rate add an `invoicing:TaxAccount`. Mark the bank and cash accounts in `accounting` as payment
+   accounts (`payment`).
 4. Fill in `accounting:Issuer` with name, address and tax number, and open a fiscal year.
-5. Assign the profiles. Switch `dunningActive` on when dunning may begin.
+5. Assign the profiles. Whoever confirms that payments are booked needs `accounting:clerk`. Switch `dunningActive` on when dunning may begin.
 
 | Profile | For |
 |---|---|

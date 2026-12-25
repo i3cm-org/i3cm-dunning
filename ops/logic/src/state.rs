@@ -167,6 +167,9 @@ pub fn not_an_item(id: &str) -> String {
     )
 }
 
+/// The first reminder comes so many days after the due date at the earliest.
+const MARGIN_DAYS: i64 = 2;
+
 impl State {
     /// Read as the module's account.
     pub fn load(sys: &dyn Host, item: &str) -> Result<State, String> {
@@ -340,6 +343,10 @@ impl State {
             None => invoice_sent.max(&self.due),
         };
         let mut on = dates::add(base, days);
+        // payments of the day an invoice is due are booked for sure two days later
+        if last.is_none() && self.start_stage == 0 {
+            on = on.max(dates::add(&self.due, MARGIN_DAYS));
+        }
         // a missed instalment makes the rest due for the next stage at once, but only for one:
         // after a reminder that went out since, the days count as usual
         if let Some(m) = &self.missed

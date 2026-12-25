@@ -39,7 +39,6 @@ pub const GROUP: &str = "invoicing:CustomerGroup";
 pub const STAGE: &str = "invoicing:Stage";
 pub const COUNTER: &str = "invoicing:Counter";
 pub const TAX_ACCOUNT: &str = "invoicing:TaxAccount";
-pub const PAYMENTS: &str = "invoicing:PaymentsMark";
 pub const CONFIG: &str = "invoicing:Config";
 pub const ENTRY: &str = "accounting:JournalEntry";
 pub const ENTRY_LINE: &str = "accounting:JournalLine";
@@ -222,9 +221,9 @@ pub(crate) fn not_allowed(what: &str) -> String {
     )
 }
 
-/// The operations of dunning are for whoever may confirm payments (profile `clerk`).
+/// The operations of dunning are for whoever may agree instalments (profile `clerk`).
 pub(crate) fn clerk_only(host: &dyn Host) -> Result<(), String> {
-    if host.may(&module_room(host)?, &format!("create@{PAYMENTS}"))? {
+    if host.may(&module_room(host)?, &format!("create@{PLAN}"))? {
         return Ok(());
     }
     Err(not_allowed("look after dunning"))

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use crate::dunning::{BUDGET, PORTION};
 use crate::issue::{Sums, buyer, sums, tax_account};
-use crate::money::{CENT, format_decimal, money, parse_money};
+use crate::money::{CENT, format_decimal, money, parse_money, parse_value};
 use crate::state::books;
 use crate::{
     ACCOUNT, ENTRY, ENTRY_LINE, Host, INVOICE, LINE, dates, day, end_of, error, first_end, local,
@@ -31,6 +31,8 @@ struct Waiting {
     lines: Vec<(i128, String)>,
     sums: Sums,
     total: i128,
+    /// Revenue lines that do not say their VAT: ID, version and account.
+    untaxed: Vec<(String, Value, String)>,
 }
 
 /// Operation `issueWaiting` (`{ids, date?}`): issue the invoices of waiting journal entries, as many as
@@ -116,6 +118,8 @@ fn read(
     }
     let (mut claims, mut total, mut currency) = (0, 0, None);
     let mut lines = vec![];
+    let mut positions: Vec<(i64, Map<String, Value>, String)> = vec![];
+    let mut untaxed = vec![];
     // credit lines that are no revenue, per account: they have to be the VAT
     let mut others: BTreeMap<String, i128> = BTreeMap::new();
     for l in end_of(host, &view, id, "lines")? {
@@ -138,21 +142,38 @@ fn read(
                 return no("booking");
             }
         } else if ledger.and_then(|a| text(a, "kind")) == Some("revenue") {
-            lines.push((amount, account));
+            let mut position = Map::new();
+            position.insert("quantity".into(), json!("1"));
+            position.insert("unitPrice".into(), json!(format_decimal(amount)));
+            // what `accounting` would refuse, now or when the invoice is sent
+            let own = text(p, "taxCategory");
+            let rate = p.get("taxRate").filter(|v| !v.is_null());
+            if own.is_none() && rate.is_some()
+                || rate.is_some_and(|r| parse_value(r).is_ok_and(|r| r > 10_000 * CENT))
+            {
+                return no("booking");
+            }
+            let a = ledger.filter(|a| own.is_some() && text(a, "vatCategory") == own);
+            if own.is_some_and(|c| c != "S" && c != "Z")
+                && text(p, "exemptionReason").is_none()
+                && a.and_then(|a| text(a, "exemptionReason")).is_none()
+            {
+                return no("exemptionReason");
+            }
+            if own.is_none() {
+                untaxed.push((l.clone(), v["_version"].clone(), account.clone()));
+            }
+            for k in ["taxCategory", "taxRate"] {
+                if let Some(v) = p.get(k).filter(|v| !v.is_null()) {
+                    position.insert(k.into(), v.clone());
+                }
+            }
+            lines.push((amount, account.clone()));
+            positions.push((lines.len() as i64, position, account));
         } else {
             *others.entry(account).or_default() += amount;
         }
     }
-    let positions: Vec<(i64, Map<String, Value>, String)> = lines
-        .iter()
-        .zip(1..)
-        .map(|((amount, account), n)| {
-            let mut p = Map::new();
-            p.insert("quantity".into(), json!("1"));
-            p.insert("unitPrice".into(), json!(format_decimal(*amount)));
-            (n, p, account.clone())
-        })
-        .collect();
     // the invoice says the VAT that is booked; worked out from the net it may differ by a cent per rate
     let mut found = match sums(sys, &positions) {
         Ok(s) if claims == 1 && !lines.is_empty() => s,
@@ -198,6 +219,7 @@ fn read(
         lines,
         sums: found,
         total,
+        untaxed,
     }))
 }
 
@@ -239,10 +261,18 @@ fn write(
     if !host.may(done[&name].as_str().unwrap_or_default(), "freeze")? {
         return Err(not_allowed("issue invoices"));
     }
-    host.order(
-        &json!({ "ops": [{ "op": "update", "id": entry, "types": { ENTRY: {
+    // a finalized line cannot be changed, its account can: say the VAT at the line
+    let (mut ops, mut versions) = (vec![], Map::new());
+    for (line, version, account) in &w.untaxed {
+        ops.push(
+            json!({ "op": "update", "id": line, "types": { ENTRY_LINE: w.sums.vat[account] } }),
+        );
+        versions.insert(line.clone(), version.clone());
+    }
+    ops.push(json!({ "op": "update", "id": entry, "types": { ENTRY: {
         "documentNumber": number, "documentDate": date, "dueDate": w.due, "invoiceState": "issued",
-        "status": "finalized" } } }], "expectVersions": { entry: w.version } }),
-    )?;
+        "status": "finalized" } } }));
+    versions.insert(entry.into(), w.version.clone());
+    host.order(&json!({ "ops": ops, "expectVersions": versions }))?;
     Ok(done[&name].clone())
 }

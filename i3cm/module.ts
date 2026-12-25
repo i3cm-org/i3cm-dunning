@@ -6,7 +6,7 @@ export const rooms: string[] = ["invoicing"];
 export const profiles: ProfileDef[] = [
   /** Reads invoices, reminders and the state of dunning. */
   { name: "reader", assign: "person", rights: [
-    { sign: "+", art: ["read"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:PaymentsMark"], room: "invoicing" },
+    { sign: "+", art: ["read"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage"], room: "invoicing" },
     { sign: "+", art: ["read"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" } ] },
   /** Writes drafts of invoices. */
   { name: "author", assign: "person", includes: ["invoicing:reader"], rights: [
@@ -16,11 +16,11 @@ export const profiles: ProfileDef[] = [
   /** Issues invoices as well. `freeze` says so; a hook lets only the module itself freeze one. */
   { name: "issuer", assign: "person", includes: ["invoicing:author"], rights: [
     { sign: "+", art: ["freeze"], types: ["invoicing:Invoice"], room: "invoicing" } ] },
-  /** Looks after dunning: blocks, instalments, older claims, what went out, which payments are
-   *  booked. Whoever may create a `PaymentsMark` may run the operations for this. */
+  /** Looks after dunning: blocks, instalments, older claims, what went out. Whoever may create an
+   *  `InstalmentPlan` may run the operations for this; a hook lets only the module itself write one. */
   { name: "clerk", assign: "person", includes: ["invoicing:issuer"], rights: [
     { sign: "+", art: ["read"], types: ["accounting:OpenItem"], room: "accounting" },
-    { sign: "+", art: ["read", "create"], types: ["invoicing:PaymentsMark"], room: "invoicing" },
+    { sign: "+", art: ["create"], types: ["invoicing:InstalmentPlan"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:DunningBlock"], room: "root" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Customer"], room: "root" } ] },
   /** Settings, customer groups and stages. */
@@ -34,10 +34,10 @@ export const profiles: ProfileDef[] = [
     selfService: "the module's account books issued invoices and reminder fees, writes reminders and keeps the state of dunning at open items",
     rights: [
     { sign: "+", art: ["read", "write", "create"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:Counter", "invoicing:Config", "base:ModuleConfig"], room: "invoicing" },
-    { sign: "+", art: ["read"], types: ["invoicing:TaxAccount", "invoicing:PaymentsMark"], room: "invoicing" },
+    { sign: "+", art: ["read"], types: ["invoicing:TaxAccount"], room: "invoicing" },
     { sign: "+", art: ["freeze"], types: ["invoicing:Invoice"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" },
-    { sign: "+", art: ["read"], types: ["accounting:OpenItem", "accounting:Account", "accounting:FiscalYear", "accounting:Issuer", "base:ModuleConfig"], room: "accounting" },
+    { sign: "+", art: ["read"], types: ["accounting:OpenItem", "accounting:Account", "accounting:FiscalYear", "accounting:Issuer", "accounting:PaymentsBooked", "base:ModuleConfig"], room: "accounting" },
     { sign: "+", art: ["read", "write", "create"], types: ["accounting:JournalEntry", "accounting:JournalLine"], room: "accounting" },
     { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier", "accounting:Debtor", "invoicing:Customer", "invoicing:DunningBlock"], room: "root" } ] },
 ];
@@ -72,13 +72,12 @@ export const operations: OperationDef[] = [
   { name: "endInstalments", impersonates: ["system"] },
   { name: "decide", impersonates: ["system"] },
   { name: "resume", impersonates: ["system"] },
-  { name: "confirmPayments" },
   { name: "dunningState", impersonates: ["system"], dataSource: true },
   { name: "remind", impersonates: ["system"] },
   { name: "settle", impersonates: ["system"] },
   { name: "reverseFees", impersonates: ["system"] },
   { name: "guardInvoice", impersonates: ["system"], hookOnly: true },
-  { name: "guardMark", hookOnly: true },
+  { name: "guardPlan", impersonates: ["system"], hookOnly: true },
   { name: "guardKept", impersonates: ["system"], hookOnly: true },
   { name: "itemOpened", impersonates: ["system"], hookOnly: true },
   { name: "itemSettled", impersonates: ["system"], hookOnly: true },
@@ -94,7 +93,7 @@ export const hooks: HookDef[] = [
   { type: "invoicing:Invoice", on: "link", end: "reverses", phase: "before", op: "guardInvoice" },
   { type: "invoicing:Reminder", on: "delete", phase: "before", op: "guardKept" },
   { type: "invoicing:Counter", on: "delete", phase: "before", op: "guardKept" },
-  { type: "invoicing:PaymentsMark", on: "create", phase: "before", op: "guardMark" },
+  { type: "invoicing:InstalmentPlan", on: "create", phase: "before", op: "guardPlan" },
   { filter: "@accounting:unpaid", on: "enter", op: "itemOpened" },
   { filter: "@accounting:unpaid", on: "leave", op: "itemSettled" },
   { on: "activate", op: "setup" },
@@ -106,9 +105,9 @@ export const schedules: ScheduleDef[] = [
   { op: "settle", rrule: "FREQ=MINUTELY;INTERVAL=2" },
   { op: "reverseFees", rrule: "FREQ=MINUTELY;INTERVAL=5" },
 ];
-/** `main`: a new invoice. `waiting`: invoices for entries prepared by other modules. `payments`: the clerk confirms that the payments are booked. */
+/** `main`: a new invoice. `waiting`: invoices for entries prepared by other modules. `payments`: confirm in `accounting` that the payments are booked. */
 export const pages: PageDef[] = [
   { name: "main", level: "work", title: "New invoice", titleKey: "invoicing-page-entry", icon: "entry.svg", requires: { profiles: ["author"] } },
   { name: "waiting", level: "work", title: "Waiting for an invoice", titleKey: "invoicing-page-waiting", icon: "waiting.svg", requires: { profiles: ["issuer"] } },
-  { name: "payments", level: "work", title: "Payments booked", titleKey: "invoicing-page-payments", icon: "payments.svg", requires: { profiles: ["clerk"] } },
+  { name: "payments", level: "work", title: "Payments booked", titleKey: "invoicing-page-payments", icon: "payments.svg", requires: { profiles: ["accounting:clerk"] } },
 ];

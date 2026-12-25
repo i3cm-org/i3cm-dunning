@@ -63,7 +63,7 @@ export class FormElement extends I3cmElement {
       status.textContent = "";
       try {
         const fixed = JSON.parse(this.getAttribute("fixed") ?? "{}") as Record<string, unknown>;
-        const answer = await this.api(`/v1/modules/invoicing/ops/${this.getAttribute("op")}`, {
+        const answer = await this.api(`/v1/modules/${this.getAttribute("module") ?? "invoicing"}/ops/${this.getAttribute("op")}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "Idempotency-Key": key },
           body: JSON.stringify({ ...(this.context?.id ? { id: this.context.id } : {}), ...fixed, ...params }),

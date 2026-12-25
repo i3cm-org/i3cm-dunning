@@ -4,7 +4,8 @@ import { parseFields, readFields } from "./fields.ts";
 /**
  * `<invoicing-form op="decide" text="wait" fixed='{"answer": "wait"}' fields="until:date note:text">`:
  * a button that opens a small form and runs an operation of this module on the object shown.
- * `fixed` are parameters nobody types. Texts: `invoicing-form-<text>` for the button and
+ * `needs` and `without` name attributes of the view that have to be filled or empty for the button to
+ * be offered. `fixed` are parameters nobody types. Texts: `invoicing-form-<text>` for the button and
  * `invoicing-field-<name>` for the inputs (`text` is `op` if left out).
  */
 export class FormElement extends I3cmElement {
@@ -14,6 +15,10 @@ export class FormElement extends I3cmElement {
     // the frame sets its properties again on a change of theme: what was typed stays
     if (!this.api || this.shown) return;
     this.shown = true;
+    const filled = (name: string): boolean => !["", null, undefined].includes(this.context?.attrs[name] as string | null | undefined);
+    const needs = this.getAttribute("needs");
+    const without = this.getAttribute("without");
+    if ((needs && !filled(needs)) || (without && filled(without))) return;
     this.closed();
   }
 
@@ -43,7 +48,10 @@ export class FormElement extends I3cmElement {
     const run = async (ev: Event): Promise<void> => {
       ev.preventDefault();
       const { params, missing } = readFields(fields, Object.fromEntries([...inputs].map(([k, i]) => [k, i.value])));
-      if (missing.length > 0) return;
+      if (missing.length > 0) {
+        status.textContent = this.t("invoicing-form-missing");
+        return;
+      }
       send.setAttribute("disabled", "");
       status.textContent = "";
       try {

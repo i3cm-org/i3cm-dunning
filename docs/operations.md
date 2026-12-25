@@ -7,6 +7,8 @@ the tenant's time zone.
 |---|---|---|---|
 | `issue` | `id` of a draft | `issuer` | numbers, books and freezes the invoice |
 | `addArticle` | `id` of a draft, `article`, `quantity`, `account` | `author` | needs `catalog` and its profile `reader`: a new position with text, unit and price of an article |
+| `writeDraft` | `id`?, `version`?, `customer`, `subject`?, `serviceStart`?, `serviceEnd`?, `date`?, `dueDate`?, `orderReference`?, `intro`?, `closing`?, `lines: [{id?, description, quantity, unit?, unitPrice, priceIncludesTax?, account}]` | `author` | writes a new draft or changes one, with all its positions; `lines` is the whole list, what is left out is deleted |
+| `preview` | `lines` as above | `author` | what the positions add up to; writes nothing |
 | `copyAsDraft` | `id` of an invoice | `author` | a new draft with the same customer, texts and positions |
 | `markSent` | `id`, `date`? | `clerk` | the letter went out: an open item stands for its invoice, or a reminder |
 | `markReturned` | `id`, `date`? | `clerk` | the letter did not arrive; it has to go out again |
@@ -84,7 +86,8 @@ also for being reminded again after a payment was taken back. The runs of the sc
 
 | View or page | Buttons |
 |---|---|
-| `drafts` | issue |
+| page `entry` (author) | a new invoice: customer, dates, positions; the sums while typing |
+| `drafts` | the same editor at the draft; issue, once everything is saved |
 | `invoices` | copy as draft |
 | `unsent` (invoices to send) | sent today, sent on another day |
 | `toSend` (reminders to send) | sent today, sent on another day, take the reminder back |

@@ -3,7 +3,9 @@
 
 wit_bindgen::generate!({ path: "../wit", world: "module" });
 
-use invoicing_logic::{Host, articles, billing, dunning, error, issue, not_available, plan, setup};
+use invoicing_logic::{
+    Host, articles, billing, dunning, entry, error, issue, not_available, plan, setup,
+};
 use serde_json::{Value, json};
 use std::borrow::Borrow;
 
@@ -66,6 +68,8 @@ impl Guest for Invoicing {
         let host = Kernel(conn);
         let out = match op.as_str() {
             "issue" => issue::issue(&host, &p),
+            "preview" => entry::preview(&host, &p),
+            "writeDraft" => entry::write_draft(&host, &p),
             "addArticle" => articles::add_article(&host, &p),
             "copyAsDraft" => issue::copy_as_draft(&host, &p),
             "guardInvoice" => issue::guard_invoice(&host, &p),

@@ -1,6 +1,7 @@
 //! Writing reminders that are due, tidying up what was paid, and deciding how to go on.
 
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 use crate::issue::{Booking, EntryData, entry_ops};
 use crate::state::{Books, Stage, State, books, debtor_name, makes_items, write, year_of};
@@ -9,9 +10,12 @@ use crate::{
     error, find, hook_only, local, module_only, module_room, needs, next_number, param, part, text,
 };
 
-/// Items looked at in one run of a schedule. An order has ten seconds, and a reminder with a fee
-/// takes a good third of a second.
+/// Items looked at in one run of a schedule at most.
 pub const PORTION: usize = 8;
+/// After this time a run starts no further item; the next run takes them. The kernel ends an order
+/// after ten seconds and throws all of it away. A reminder with a fee takes from a third of a second
+/// to a whole one, depending on the machine, and a good third of a run's time comes after this code.
+const BUDGET: Duration = Duration::from_secs(3);
 /// Reminders are written only while the payments were booked at most so many days ago.
 const FRESH_DAYS: i64 = 3;
 
@@ -43,6 +47,12 @@ const DUE_BOOKED: &str = "remindOn <= today() and (checkedOn.empty() or checkedO
 
 /// Schedule `remind`: the next portion of the items that are due.
 pub fn remind(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+    remind_within(host, BUDGET)
+}
+
+/// Goes on until the portion is done or the time is up; one item at least.
+pub(crate) fn remind_within(host: &dyn Host, budget: Duration) -> Result<Value, String> {
+    let started = Instant::now();
     let sys = host.system()?;
     let sys = sys.as_ref();
     module_only(host, sys)?;
@@ -61,6 +71,9 @@ pub fn remind(host: &dyn Host, _params: &Value) -> Result<Value, String> {
         match step(sys, item, &set, &today, &booked)? {
             true => written += 1,
             false => held += 1,
+        }
+        if started.elapsed() >= budget {
+            break;
         }
     }
     Ok(json!({ "written": written, "held": held }))
@@ -213,6 +226,8 @@ fn write_reminder(
 /// Schedule `settle`: end blocks, plans and open decisions at paid items and take back reminders
 /// that have not gone out. An item that is open again gets its next reminder back.
 pub fn settle(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+    let started = Instant::now();
+    let mut settled = 0;
     let sys = host.system()?;
     let sys = sys.as_ref();
     module_only(host, sys)?;
@@ -224,6 +239,10 @@ pub fn settle(host: &dyn Host, _params: &Value) -> Result<Value, String> {
         PORTION,
     )?;
     for item in &items {
+        if settled > 0 && started.elapsed() >= BUDGET {
+            break;
+        }
+        settled += 1;
         let Ok(mut state) = State::load(sys, item) else {
             write(
                 sys,
@@ -252,7 +271,7 @@ pub fn settle(host: &dyn Host, _params: &Value) -> Result<Value, String> {
         ops.push(json!({ "op": "detach", "id": item, "type": SETTLE }));
         write(sys, ops)?;
     }
-    Ok(json!({ "settled": items.len() }))
+    Ok(json!({ "settled": settled }))
 }
 
 /// Operation `decide` (`{id, answer, note?, until?}`): how to go on after the last reminder.

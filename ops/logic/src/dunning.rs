@@ -368,8 +368,8 @@ pub fn guard_mark(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({}))
 }
 
-/// Hook `before` on deleting a `Reminder`: like the invoice it belongs to, it is kept. The kernel lets
-/// frozen objects be deleted, so it is refused here.
+/// Hook `before` on deleting a `Reminder`: like the invoice it belongs to, it is kept. It is not
+/// frozen, as the module goes on writing it; only this hook keeps it.
 pub fn guard_reminder(host: &dyn Host, params: &Value) -> Result<Value, String> {
     hook_only(params)?;
     if host.me() == host.system()?.me() {

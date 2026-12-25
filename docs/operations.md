@@ -30,7 +30,11 @@ Issued invoices, cancellations and reminders are kept: deleting one is refused w
 for administrators too. Drafts may be deleted.
 
 `issue` refuses invoice dates in the future. When two invoices are issued at the same moment, the kernel
-may refuse one of them with `value.not_unique`: call it again, no number is lost.
+may refuse one of them with `value.not_unique`: call it again, no number is lost. `lock.held` means that somebody called an operation
+of the module in an explicit transaction, which holds the counter of the numbers until it ends.
+
+Do not delete a `Counter`: its series stays taken, so that no number is given twice, and issuing in that series
+is refused with `value.not_unique` until the counter is restored.
 
 `dunningState` names the customer only to callers who may read the person or company.
 

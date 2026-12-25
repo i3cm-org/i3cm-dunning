@@ -19,7 +19,7 @@ jobs:
       public: true                       # public repository: never the self-hosted runners
       tag-runner: github                 # tag builds on GitHub-hosted runners (see i3cm-org/.github)
       rust-toolchain: stable
-      lint-command: sh .github/check-wit.sh && node --experimental-strip-types --test test/*.test.mjs   # ops/wit is the WIT of kernel-ref, which is v<minKernel>
+      lint-command: sh .github/check-wit.sh && node --experimental-strip-types --test test/*.test.mjs   # ops/wit is the WIT of kernel-ref
       typecat: true
       kernel-ref: v0.13.0-alpha.3
       # packages of the required modules, pinned by SHA-256

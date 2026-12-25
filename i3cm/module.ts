@@ -1,6 +1,6 @@
 import type { ProfileDef, FilterDef, OperationDef, HookDef, CarrierDef, ScheduleDef, PageDef } from "@i3cm/lib";
 
-export const module = { name: "invoicing", requires: ["base", "accounting"], version: "0.1.0", minKernel: "0.13.0" };
+export const module = { name: "invoicing", requires: ["base", "accounting"], version: "0.1.0", minKernel: "0.13.0-alpha.3" };
 export const color = { start: 12 };
 export const rooms: string[] = ["invoicing"];
 export const profiles: ProfileDef[] = [

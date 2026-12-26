@@ -40,7 +40,7 @@ within the last three days that all payments are booked. Otherwise people would 
 
 ## Setting up
 
-1. Activate `accounting` (0.10.0 or later), `tasks`, `dms` and `tpl` (0.5.0-alpha.2 or later), then `invoicing`. They have to be active before
+1. Activate `accounting` (0.10.0 or later), `tasks`, `dms` and `tpl` (0.5.0-alpha.3 or later), then `invoicing`. They have to be active before
    `invoicing` is updated, too: else it stays blocked (`module.upgrade_pending`) until the next sync. A drone with the
    worker `templates` makes the PDFs, see `tpl`. Activation makes the customer group "Standard" (14 days
    to pay, two stages of 14 days, no fee) and the settings.

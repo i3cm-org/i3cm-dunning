@@ -11,8 +11,8 @@ use crate::issue::{Sums, buyer, sums, tax_account};
 use crate::money::{CENT, format_decimal, money, parse_money, parse_value};
 use crate::state::books;
 use crate::{
-    ACCOUNT, ENTRY, ENTRY_LINE, Host, INVOICE, LINE, OPEN_TASK, dates, day, end_of, error, first_end, has, local,
-    module_room, next_number, not_allowed, part, text,
+    ACCOUNT, ENTRY, ENTRY_LINE, Host, INVOICE, LINE, OPEN_TASK, dates, day, end_of, error,
+    first_end, has, local, module_room, next_number, not_allowed, part, text,
 };
 
 /// Most entries named in one call.

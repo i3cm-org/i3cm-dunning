@@ -370,12 +370,19 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
         ));
     }
     if !host.may(id, "freeze")? {
-        if host.system()?.get(id).is_ok_and(|v| has(&v, OPEN_TASK)) {
+        // the kernel does not say why; an open task at the draft or a position is the likely reason
+        let sys = host.system()?;
+        let mut all = end_of(host, &view, id, "lines")?;
+        all.push(id.into());
+        if all
+            .iter()
+            .any(|o| sys.get(o).is_ok_and(|v| has(&v, OPEN_TASK)))
+        {
             return Err(error(
                 "invoicing.open_task",
                 409,
-                "a task at the draft is still open",
-                "Finish the task, then issue the invoice.",
+                "a task at the draft or one of its positions is still open",
+                "Finish the task first. Issuing also needs the right to do so.",
                 json!({ "id": id }),
             ));
         }

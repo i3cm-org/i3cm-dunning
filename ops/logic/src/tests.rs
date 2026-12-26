@@ -879,7 +879,8 @@ fn only_who_may_does() {
         w.fails(issue::issue, json!({ "id": d }))["error_id"],
         "invoicing.not_allowed"
     );
-    w.attach(&d, "tasks:Open", json!({}));
+    let line = first_end(&w.view(&d), "lines").unwrap();
+    w.attach(&line, "tasks:Open", json!({}));
     assert_eq!(
         w.fails(issue::issue, json!({ "id": d }))["error_id"],
         "invoicing.open_task"

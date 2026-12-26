@@ -97,11 +97,15 @@ fn read(
     if text(entry, "status") != Some("draft") || text(entry, "invoiceState") != Some("pending") {
         return no("notWaiting");
     }
-    if !host.may(id, "write")? {
+    // not the whole object: a task or another module's part at it is none of the caller's rights here
+    if !host.may(id, &format!("write@{ENTRY}"))? {
         return no("notAllowed");
     }
     // the caller may not see the task; finalizing would fail and take the whole call with it
-    if has(&sys.get(id)?, OPEN_TASK) {
+    let Ok(seen) = sys.get(id) else {
+        return no("unreadable");
+    };
+    if has(&seen, OPEN_TASK) {
         return no("openTask");
     }
     let customer = first_end(&view, "debtor");
@@ -129,7 +133,10 @@ fn read(
     let mut others: BTreeMap<String, i128> = BTreeMap::new();
     for l in end_of(host, &view, id, "lines")? {
         let v = host.get(&l)?;
-        if has(&sys.get(&l)?, OPEN_TASK) {
+        let Ok(seen) = sys.get(&l) else {
+            return no("unreadable");
+        };
+        if has(&seen, OPEN_TASK) {
             return no("openTask");
         }
         let (Some(p), Some(account)) = (part(&v, ENTRY_LINE), first_end(&v, "account")) else {

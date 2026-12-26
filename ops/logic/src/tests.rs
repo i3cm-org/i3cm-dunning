@@ -530,7 +530,7 @@ impl Host for As<'_> {
     fn may(&self, id: &str, art: &str) -> Result<bool, String> {
         Ok(match art {
             "freeze" => self.0.issuer.get(),
-            "write" => id != "elsewhere",
+            "write@accounting:JournalEntry" => id != "elsewhere",
             "read" => self.0.objects.borrow().contains_key(id),
             "create@mail:SendRight" | "create@mail:Mail" => id == "room-mail",
             "create@invoicing:InstalmentPlan" => self.0.clerk.get(),
@@ -878,6 +878,11 @@ fn only_who_may_does() {
     assert_eq!(
         w.fails(issue::issue, json!({ "id": d }))["error_id"],
         "invoicing.not_allowed"
+    );
+    w.attach(&d, "tasks:Open", json!({}));
+    assert_eq!(
+        w.fails(issue::issue, json!({ "id": d }))["error_id"],
+        "invoicing.open_task"
     );
     w.clerk.set(false);
     for (op, p) in [

@@ -62,7 +62,8 @@ written with the caller's rights: besides `issuer` they need a desk of `accounti
   each entry alone to find the one; the page `waiting` does that.
 
 `why` lists reasons. `notWaiting`: the entry is finalized or not marked. `notAllowed`, `unreadable`: rights are
-missing. `openTask`: a task at the entry or one of its lines is not done yet, so it cannot be finalized.
+missing. `openTask`: a task at the entry or one of its lines is not done yet, so it cannot be finalized
+(an open subtask of a task that is done is not recognized; the kernel then refuses the call as described above).
 `exemptionReason`: a line without VAT that
 says its category needs the reason too. `booking`: two lines on one revenue account with different VAT (use an account for each), not exactly one debit line on an account with open items, no revenue, or amounts
 that do not fit. `servicePeriod`: it ends before it starts. Everything else names what is missing: `text`, `serviceStart` (`serviceEnd` will do), or

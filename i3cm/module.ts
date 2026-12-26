@@ -36,7 +36,7 @@ export const profiles: ProfileDef[] = [
     selfService: "the module's account books issued invoices and reminder fees, writes reminders, asks for the documents of letters, hands them to the module mail, brings its templates and keeps the state of dunning at open items",
     rights: [
     { sign: "+", art: ["read", "write", "create"], types: ["invoicing:Invoice", "invoicing:Line", "invoicing:Reminder", "invoicing:InstalmentPlan", "invoicing:Instalment", "invoicing:CustomerGroup", "invoicing:Stage", "invoicing:Counter", "invoicing:Config", "base:ModuleConfig"], room: "invoicing" },
-    { sign: "+", art: ["read"], types: ["invoicing:TaxAccount"], room: "invoicing" },
+    { sign: "+", art: ["read"], types: ["invoicing:TaxAccount", "tasks:Open"], room: "invoicing" },
     { sign: "+", art: ["read", "create"], types: ["dms:Document", "invoicing:Paper"], room: "invoicing" },
     { sign: "+", art: ["create"], types: ["tpl:Rendering"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create"], types: ["invoicing:LetterHeld"], room: "invoicing" },

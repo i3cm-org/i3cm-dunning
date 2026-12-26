@@ -7,9 +7,9 @@ use crate::articles;
 use crate::money::{format_decimal, money, parse_value, times, vat, vat_within};
 use crate::state::{Books, Group, books, debtor_name, group_of, makes_items, year_of};
 use crate::{
-    ACCOUNT, DEBTOR, ENTRY, ENTRY_LINE, Host, INVOICE, ISSUER, LINE, TAX_ACCOUNT, dates, day,
-    end_of, error, find, first_end, hook_only, int, local, module_room, needs, next_number,
-    not_allowed, part, text,
+    ACCOUNT, DEBTOR, ENTRY, ENTRY_LINE, Host, INVOICE, ISSUER, LINE, OPEN_TASK, TAX_ACCOUNT, dates,
+    day, end_of, error, find, first_end, has, hook_only, int, local, module_room, needs,
+    next_number, not_allowed, part, text,
 };
 
 /// One line of a journal entry to be booked.
@@ -370,6 +370,15 @@ pub fn issue(host: &dyn Host, params: &Value) -> Result<Value, String> {
         ));
     }
     if !host.may(id, "freeze")? {
+        if host.system()?.get(id).is_ok_and(|v| has(&v, OPEN_TASK)) {
+            return Err(error(
+                "invoicing.open_task",
+                409,
+                "a task at the draft is still open",
+                "Finish the task, then issue the invoice.",
+                json!({ "id": id }),
+            ));
+        }
         return Err(not_allowed("issue invoices"));
     }
     // what is issued is what the person saw; positions are parts, their changes count as well

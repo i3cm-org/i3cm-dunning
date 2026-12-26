@@ -296,6 +296,7 @@ invoicing-waiting-result = Invoice
 invoicing-waiting-why-unreadable = The booking cannot be read
 invoicing-waiting-why-notWaiting = Does not wait any more
 invoicing-waiting-why-notAllowed = You may not finalize this booking
+invoicing-waiting-why-openTask = A task at this booking is still open
 invoicing-waiting-why-booking = Accounts or amounts do not fit an invoice
 invoicing-waiting-why-text = The text is missing
 invoicing-waiting-why-serviceStart = The service period is missing

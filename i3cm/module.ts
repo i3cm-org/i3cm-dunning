@@ -47,7 +47,7 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["base:Room"], room: "root" },
     { sign: "+", art: ["freeze"], types: ["invoicing:Invoice"], room: "invoicing" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["invoicing:Billing", "invoicing:NextReminder", "invoicing:Dispatching", "invoicing:Settle", "invoicing:DecisionDue", "invoicing:Outside", "invoicing:DunningBlock"], room: "accounting" },
-    { sign: "+", art: ["read"], types: ["accounting:OpenItem", "accounting:Clearing", "accounting:Account", "accounting:FiscalYear", "accounting:Issuer", "accounting:PaymentsBooked", "base:ModuleConfig"], room: "accounting" },
+    { sign: "+", art: ["read"], types: ["accounting:OpenItem", "accounting:Clearing", "accounting:Account", "accounting:FiscalYear", "accounting:Issuer", "accounting:PaymentsBooked", "base:ModuleConfig", "tasks:Open"], room: "accounting" },
     { sign: "+", art: ["read", "write", "create"], types: ["accounting:JournalEntry", "accounting:JournalLine"], room: "accounting" },
     { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier", "accounting:Debtor", "invoicing:Customer", "invoicing:DunningBlock"], room: "root" } ] },
 ];

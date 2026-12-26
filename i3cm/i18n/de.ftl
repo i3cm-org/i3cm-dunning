@@ -296,6 +296,7 @@ invoicing-waiting-result = Rechnung
 invoicing-waiting-why-unreadable = Buchung nicht lesbar
 invoicing-waiting-why-notWaiting = Wartet nicht mehr
 invoicing-waiting-why-notAllowed = Du darfst diese Buchung nicht festschreiben
+invoicing-waiting-why-openTask = Eine Aufgabe an dieser Buchung ist noch offen
 invoicing-waiting-why-booking = Konten oder Beträge passen nicht zu einer Rechnung
 invoicing-waiting-why-text = Text fehlt
 invoicing-waiting-why-serviceStart = Leistungszeitraum fehlt

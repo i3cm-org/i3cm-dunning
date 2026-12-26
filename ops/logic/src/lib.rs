@@ -49,6 +49,8 @@ pub const ACCOUNT: &str = "accounting:Account";
 pub const OPEN_ITEM: &str = "accounting:OpenItem";
 pub const DEBTOR: &str = "accounting:Debtor";
 pub const ISSUER: &str = "accounting:Issuer";
+/// Marks an unfinished task; nothing that carries it can be frozen.
+pub const OPEN_TASK: &str = "tasks:Open";
 pub const PERSON: &str = "base:Person";
 pub const COMPANY: &str = "base:Company";
 

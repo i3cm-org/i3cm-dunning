@@ -24,7 +24,7 @@ jobs:
       kernel-ref: v0.13.0-beta.1
       # packages of the required modules, pinned by SHA-256
       module-deps: |
-        https://github.com/i3cm-org/i3cm-accounting/releases/download/v0.12.0/accounting-0.12.0.tar.gz c6ca4562b2c67b58263606032d4c6de460996d16ca3e459633f5979b5de4f34e
+        https://github.com/i3cm-org/i3cm-accounting/releases/download/v0.13.0/accounting-0.13.0.tar.gz dcd4139ac2abd3907dd6eb978cd9695906a5932005471540314390fd5771217e
         https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.3/tasks-0.8.0-alpha.3.tar.gz 8ac35ffa7008070bb9ebfa6971aa59b7c1b97349b4658a9541a7354fbafe025e
         https://github.com/i3cm-org/i3cm-dms/releases/download/v0.7.0-alpha.15/dms-0.7.0-alpha.15.tar.gz 1611e4489e47114deb2b19d27af77e6639dfd3dfd6f2f0965cb0717f4ad5e685
         https://github.com/i3cm-org/i3cm-text/releases/download/v0.5.0-alpha.3/tpl-0.5.0-alpha.3.tar.gz bb9ba5afdff2a49242fd3685eec278299d0b8b1b706d2b0cf330bd3d9bb9da0c

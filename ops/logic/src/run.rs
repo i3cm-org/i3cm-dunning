@@ -11,7 +11,7 @@ use crate::issue::{Sums, buyer, sums, tax_account};
 use crate::money::{CENT, format_decimal, money, parse_money, parse_value};
 use crate::state::books;
 use crate::{
-    ACCOUNT, ENTRY, ENTRY_LINE, Host, INVOICE, LINE, dates, day, end_of, error, first_end, local,
+    ACCOUNT, ENTRY, ENTRY_LINE, Host, INVOICE, LINE, OPEN_TASK, dates, day, end_of, error, first_end, has, local,
     module_room, next_number, not_allowed, part, text,
 };
 
@@ -100,6 +100,10 @@ fn read(
     if !host.may(id, "write")? {
         return no("notAllowed");
     }
+    // the caller may not see the task; finalizing would fail and take the whole call with it
+    if has(&sys.get(id)?, OPEN_TASK) {
+        return no("openTask");
+    }
     let customer = first_end(&view, "debtor");
     let buyer = buyer(sys, customer.as_deref())?;
     let mut missing = buyer.missing.clone();
@@ -125,6 +129,9 @@ fn read(
     let mut others: BTreeMap<String, i128> = BTreeMap::new();
     for l in end_of(host, &view, id, "lines")? {
         let v = host.get(&l)?;
+        if has(&sys.get(&l)?, OPEN_TASK) {
+            return no("openTask");
+        }
         let (Some(p), Some(account)) = (part(&v, ENTRY_LINE), first_end(&v, "account")) else {
             return no("booking");
         };
